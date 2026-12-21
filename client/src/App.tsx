@@ -59,7 +59,13 @@ function MatchCentre({
 
       <ReconnectBanner status={status} />
 
-      {loading && !scoreboard && <div className="card muted">Loading match feed…</div>}
+      {loading && !scoreboard && (
+        <div className="card stack-tight" aria-busy="true" aria-label="Loading match feed">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-line" />
+          <div className="skeleton skeleton-line short" />
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="card error-box">
@@ -126,6 +132,9 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to match content
+      </a>
       <header className="top-bar">
         <h1>Krikbuzz Live</h1>
         <div className="header-actions">
@@ -144,7 +153,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="content">
+      <main id="main-content" className="content" tabIndex={-1}>
         {showAuth ? (
           <AuthScreen onDone={() => setShowAuth(false)} />
         ) : activeMatch ? (
