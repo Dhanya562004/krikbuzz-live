@@ -1,0 +1,45 @@
+import http from 'http';
+import { createApp } from './app';
+import { seedAdminUser } from './auth/seed';
+import { loadConfig } from './config';
+import { applySchema, createPool, seedDemoMatch } from './db';
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const pool = createPool(config.databaseUrl);
+
+  await applySchema(pool);
+  await seedDemoMatch(pool);
+  await seedAdminUser(pool, config);
+
+  const app = createApp({ pool, config });
+  const server = http.createServer(app);
+
+  server.listen(config.port, () => {
+    console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[krikbuzz] ${signal} received, shutting down...`);
+    server.close(async () => {
+      try {
+        await pool.end();
+      } catch (err) {
+        console.error('[krikbuzz] pool close error:', err);
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+main().catch((err) => {
+  console.error('[krikbuzz] fatal startup error:', err);
+  process.exit(1);
+});
