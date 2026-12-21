@@ -8,14 +8,18 @@ import { createAuthRouter } from './auth/routes';
 import { AppConfig } from './config';
 import { errorHandler, notFoundHandler } from './errors';
 import { createMatchesRouter } from './matches/routes';
+import { MatchSimulator } from './matches/simulator';
 
 export interface AppDeps {
   pool: Pool;
   config: AppConfig;
+  simulator?: MatchSimulator;
 }
 
-export function createApp({ pool, config }: AppDeps): Express {
+export function createApp({ pool, config, simulator }: AppDeps): Express {
   const app = express();
+  const activeSimulator =
+    simulator ?? new MatchSimulator(pool, 'demo', config.ballIntervalMs);
 
   app.set('trust proxy', 1);
   app.use(
@@ -51,7 +55,7 @@ export function createApp({ pool, config }: AppDeps): Express {
   });
 
   app.use('/api/auth', createAuthRouter(pool, config));
-  app.use('/api/matches', createMatchesRouter(pool));
+  app.use('/api/matches', createMatchesRouter(pool, config, activeSimulator));
 
   // Unknown API routes return JSON 404
   app.use('/api', notFoundHandler);

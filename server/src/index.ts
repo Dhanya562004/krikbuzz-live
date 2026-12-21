@@ -3,6 +3,7 @@ import { createApp } from './app';
 import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
 import { applySchema, createPool, seedDemoMatch } from './db';
+import { MatchSimulator } from './matches/simulator';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -12,11 +13,13 @@ async function main(): Promise<void> {
   await seedDemoMatch(pool);
   await seedAdminUser(pool, config);
 
-  const app = createApp({ pool, config });
+  const simulator = new MatchSimulator(pool, 'demo', config.ballIntervalMs);
+  const app = createApp({ pool, config, simulator });
   const server = http.createServer(app);
 
   server.listen(config.port, () => {
     console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
+    simulator.start();
   });
 
   let shuttingDown = false;
@@ -24,6 +27,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[krikbuzz] ${signal} received, shutting down...`);
+    simulator.stop();
     server.close(async () => {
       try {
         await pool.end();
