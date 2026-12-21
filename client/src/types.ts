@@ -1,0 +1,63 @@
+export type UserRole = 'fan' | 'admin';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface MatchSummary {
+  id: string;
+  name: string;
+  status: 'upcoming' | 'live' | 'innings_break' | 'completed';
+  teams: [string, string];
+  teamA: string;
+  teamB: string;
+  oversLimit: number;
+  currentCycle: number;
+}
+
+export type ExtraType = 'wide' | 'noball' | 'bye' | 'legbye';
+
+export interface Ball {
+  matchId: string;
+  seq: number;
+  cycle: number;
+  innings: 1 | 2;
+  over: number;
+  ballInOver: number;
+  legal: boolean;
+  batter: string;
+  bowler: string;
+  runsBat: number;
+  extras: number;
+  extraType: ExtraType | null;
+  totalRuns: number;
+  wicket: boolean;
+  dismissal: string | null;
+  commentary: string | null;
+  createdAt: string;
+}
+
+export interface Scoreboard {
+  cycle: number;
+  status: MatchSummary['status'];
+  innings: 1 | 2;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: number;
+  extras: number;
+  target: number | null;
+  runsNeeded: number | null;
+  currentBatter: string | null;
+  currentBowler: string | null;
+  nextOver: { innings: 1 | 2; over: number } | null;
+  resultText: string | null;
+  lastSeq: number;
+}
+
+export type ConnectionStatus = 'live' | 'reconnecting' | 'offline';
