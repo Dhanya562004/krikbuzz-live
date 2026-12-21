@@ -1,4 +1,5 @@
 import http from 'http';
+import { OpenAiCompatClient } from './ai/llmClient';
 import { createApp } from './app';
 import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
@@ -18,7 +19,8 @@ async function main(): Promise<void> {
 
   const simulator = new MatchSimulator(pool, 'demo', config.ballIntervalMs);
   const broadcaster = new InMemoryBroadcaster();
-  const app = createApp({ pool, config, simulator });
+  const llm = new OpenAiCompatClient(config);
+  const app = createApp({ pool, config, simulator, broadcaster, llm });
   const server = http.createServer(app);
   const wsHub = new MatchWsHub(server, pool, broadcaster);
 

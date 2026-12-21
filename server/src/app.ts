@@ -4,23 +4,38 @@ import fs from 'fs';
 import helmet from 'helmet';
 import path from 'path';
 import { Pool } from 'pg';
+import { LlmClient, OpenAiCompatClient } from './ai/llmClient';
 import { createAuthRouter } from './auth/routes';
+import { ChatRateLimiter, createChatRouter } from './chat/routes';
 import { AppConfig } from './config';
 import { errorHandler, notFoundHandler } from './errors';
 import { createMatchesRouter } from './matches/routes';
 import { MatchSimulator } from './matches/simulator';
 import { createPredictionsRouter } from './predictions/routes';
+import { Broadcaster, InMemoryBroadcaster } from './realtime/broadcaster';
 
 export interface AppDeps {
   pool: Pool;
   config: AppConfig;
   simulator?: MatchSimulator;
+  broadcaster?: Broadcaster;
+  llm?: LlmClient;
+  chatRateLimiter?: ChatRateLimiter;
 }
 
-export function createApp({ pool, config, simulator }: AppDeps): Express {
+export function createApp({
+  pool,
+  config,
+  simulator,
+  broadcaster,
+  llm,
+  chatRateLimiter
+}: AppDeps): Express {
   const app = express();
   const activeSimulator =
     simulator ?? new MatchSimulator(pool, 'demo', config.ballIntervalMs);
+  const activeBroadcaster = broadcaster ?? new InMemoryBroadcaster();
+  const activeLlm = llm ?? new OpenAiCompatClient(config);
 
   app.set('trust proxy', 1);
   app.use(
@@ -58,6 +73,16 @@ export function createApp({ pool, config, simulator }: AppDeps): Express {
   app.use('/api/auth', createAuthRouter(pool, config));
   app.use('/api/matches', createMatchesRouter(pool, config, activeSimulator));
   app.use('/api/matches', createPredictionsRouter(pool, config));
+  app.use(
+    '/api/matches',
+    createChatRouter({
+      pool,
+      config,
+      broadcaster: activeBroadcaster,
+      llm: activeLlm,
+      rateLimiter: chatRateLimiter
+    })
+  );
 
   // Unknown API routes return JSON 404
   app.use('/api', notFoundHandler);
