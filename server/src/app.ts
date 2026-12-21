@@ -9,6 +9,7 @@ import { AppConfig } from './config';
 import { errorHandler, notFoundHandler } from './errors';
 import { createMatchesRouter } from './matches/routes';
 import { MatchSimulator } from './matches/simulator';
+import { createPredictionsRouter } from './predictions/routes';
 
 export interface AppDeps {
   pool: Pool;
@@ -56,6 +57,7 @@ export function createApp({ pool, config, simulator }: AppDeps): Express {
 
   app.use('/api/auth', createAuthRouter(pool, config));
   app.use('/api/matches', createMatchesRouter(pool, config, activeSimulator));
+  app.use('/api/matches', createPredictionsRouter(pool, config));
 
   // Unknown API routes return JSON 404
   app.use('/api', notFoundHandler);

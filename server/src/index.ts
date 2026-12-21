@@ -4,6 +4,7 @@ import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
 import { applySchema, createPool, seedDemoMatch } from './db';
 import { MatchSimulator } from './matches/simulator';
+import { wirePredictionScoring } from './predictions/routes';
 import { InMemoryBroadcaster } from './realtime/broadcaster';
 import { MatchWsHub, wireSimulatorToBroadcaster } from './realtime/wsHub';
 
@@ -22,6 +23,7 @@ async function main(): Promise<void> {
   const wsHub = new MatchWsHub(server, pool, broadcaster);
 
   wireSimulatorToBroadcaster(simulator, broadcaster);
+  wirePredictionScoring(simulator, pool, broadcaster);
 
   server.listen(config.port, () => {
     console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
