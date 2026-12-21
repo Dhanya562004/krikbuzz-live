@@ -47,3 +47,22 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `server/tests/unit/scoreboard.test.ts`: Unit tests for overs formatting (`12.3`), run rate at 0 balls, wides/no-balls, cycle isolation, innings break, target chase, tie, and run-margin wins.
 - `server/tests/unit/simulator.test.ts`: Unit tests for T20 delivery rolls, non-legal ball handling, over advancement, 10th-wicket innings end, and completed-match stop.
 - `server/tests/phase2.contract.test.ts`: Real Postgres tests for `/balls?since=`, `/scoreboard`, `/simulate` auth (`401`/`403`), gapless `seq`, persist-before-notify ordering, restart resume, and cycle reset keeping `seq` monotonic.
+
+## Phase 3 — Realtime WebSockets & Client Feed
+- `server/src/realtime/broadcaster.ts`: Small `Broadcaster` interface plus `InMemoryBroadcaster`, allowing Redis pub/sub to plug in later without changing the WebSocket hub.
+- `server/src/realtime/wsHub.ts`: Manages `WS /ws?matchId=<id>&since=<seq>` with buffering during replay, DB catch-up, synchronous flush, live promotion, single `JSON.stringify` per ball, 25s ping heartbeat, and error/close guards.
+- `server/src/index.ts`: Wires the simulator to the broadcaster and attaches `MatchWsHub` to the HTTP server with clean shutdown.
+- `client/src/types.ts`: Shared frontend TypeScript interfaces for users, matches, balls, scoreboard, and connection state.
+- `client/src/api.ts`: Small fetch wrapper that attaches JWT tokens and turns server errors into readable `ApiError` objects.
+- `client/src/auth/AuthContext.tsx`: Holds login state in React Context and mirrors token/user to `localStorage` inside `try/catch`.
+- `client/src/hooks/useMatchSocket.ts`: Connects to `/ws` with `since=lastSeq`, exponential backoff + jitter reconnect, client-side deduplication and sorting by `seq`, and online/offline tracking.
+- `client/src/components/ConnectionBadge.tsx`: Shows `Live` / `Reconnecting…` / `Offline` status with both text and symbol plus a visible reconnect banner.
+- `client/src/components/ScoreboardCard.tsx`: Mobile-first live scoreboard (`aria-live="polite"`) displaying runs, wickets, overs, run rate, target, batter, bowler, and extras.
+- `client/src/components/BallFeed.tsx`: Newest-first delivery feed with memoized rows keyed by `seq`, colour+text chips (`4`, `6`, `W`, `WD`, `NB`), commentary slot, and 200-item cap with "Load earlier".
+- `client/src/components/AuthScreen.tsx`: Accessible Login/Signup form with real labels, Enter submit, and `role="alert"` error messages.
+- `client/src/App.tsx`: Full Match List and Match Centre layout connecting live WebSocket feed, scoreboard, and auth controls.
+- `client/src/main.tsx`: Wraps `App` inside `AuthProvider`.
+- `client/src/styles.css`: Mobile-first styling (360px+), >=44px touch targets, focus outlines, status pills, and ball chips.
+- `server/tests/phase3.ws.test.ts`: Automated WebSocket tests for unknown match `4404`, disconnect/reconnect replay, buffering-during-replay race safety, invalid `since`, distinct message types, and 50 concurrent clients under 1s.
+- `scripts/loadtest.ts`: Standalone CLI load test that opens 50+ WebSocket clients against a target URL and reports `p50`/`p95`/`max` latency, missed `seq`, and duplicates.
+- `scripts/reconnect-test.ts`: Standalone CLI test simulating offline-then-catch-up against a target URL.
