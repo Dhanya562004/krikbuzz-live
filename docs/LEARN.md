@@ -93,3 +93,17 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `client/src/components/AskMatchPanel.tsx`: Mobile-first "Ask the match" UI with clickable example question chips, loading/error/retry states, and live grounded answers.
 - `server/tests/unit/ai.test.ts`: Unit tests for number grounding, 20-word/single-line checks, hallucination rejection, circuit breaker opening after 5 failures, and table-driven intent classification (including prompt injection and refusals).
 - `server/tests/phase6.contract.test.ts`: Real Postgres + WS tests verifying ball broadcasts arrive **before** slow AI commentary, commentary persists to DB, `ask` refuses prompt injections with `200`, rejects hallucinated `200`, and falls back to keyword+template on LLM timeout.
+
+## Phase 7 — Good-to-Have & Bonus Features
+- `server/src/redis/simLock.ts`: Optional distributed Redis simulator lock (TTL + atomic Lua renew/release) plus `AlwaysLeaderLock` for single-instance mode.
+- `server/src/redis/redisBroadcaster.ts`: Optional Redis pub/sub `Broadcaster` with automatic local fallback if Redis publish fails.
+- `server/src/redis/redisRateLimiter.ts`: Optional shared Redis sliding-window chat rate limiter with in-memory fallback on Redis errors.
+- `server/src/redis/redisClient.ts`: Builds Redis adapters ONLY when `REDIS_URL` is configured and gracefully falls back to in-memory mode if Redis is unreachable.
+- `server/src/ai/summary.ts`: Builds exactly 3 grounded innings highlights (top scorer, best over, key wickets) with strict numeric verification and deterministic template fallback.
+- `client/public/manifest.webmanifest` & `client/public/icon.svg`: Lightweight PWA manifest and app icon.
+- `client/public/sw.js`: Service worker caching the app shell and the last `/scoreboard` response for offline viewing.
+- `client/src/components/SummaryPanel.tsx`: Displays the 3 verified innings highlights with refresh, loading, and retry states.
+- `client/src/components/WicketNotifyToggle.tsx`: Opt-in browser notification toggle firing on new live wicket deliveries only (skips historical replay).
+- `server/tests/unit/redis.test.ts`: Unit tests for optional Redis mode, pub/sub routing + fallback, atomic simulator lock exclusivity, and rate-limiter fallback.
+- `server/tests/unit/summary.test.ts`: Unit tests for innings summary stats, empty-state 3 highlights, hallucinated-number rejection, and grounded LLM output.
+- `server/tests/phase7.contract.test.ts`: Real Postgres test for `GET /api/matches/:id/summary` validation and grounded 3-highlight output.
