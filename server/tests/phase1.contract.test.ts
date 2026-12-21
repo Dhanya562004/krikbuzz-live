@@ -1,15 +1,20 @@
+import dotenv from 'dotenv';
+import path from 'path';
 import request from 'supertest';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../../src/app';
-import { seedAdminUser } from '../../src/auth/seed';
-import { loadConfig } from '../../src/config';
-import { applySchema, createPool, seedDemoMatch } from '../../src/db';
+import { createApp } from '../src/app';
+import { createAuthMiddleware } from '../src/auth/middleware';
+import { seedAdminUser } from '../src/auth/seed';
+import { loadConfig } from '../src/config';
+import { applySchema, createPool, seedDemoMatch } from '../src/db';
+
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const dbUrl =
   process.env.TEST_DATABASE_URL ||
   process.env.DATABASE_URL ||
-  'postgres://krikbuzz:krikbuzz@localhost:5432/krikbuzz';
+  'postgres://krikbuzz:krikbuzz@localhost:5433/krikbuzz';
 
 const config = loadConfig({
   NODE_ENV: 'test',
@@ -35,7 +40,7 @@ describe('Phase 1 contract tests', () => {
 
   afterAll(async () => {
     if (pool) {
-      await pool.query('DELETE FROM users WHERE email = $1', [fanEmail]);
+      await pool.query('DELETE FROM users WHERE email = ANY($1)', [[fanEmail, config.adminEmail]]);
       await pool.end();
     }
   });
@@ -136,5 +141,54 @@ describe('Phase 1 contract tests', () => {
     const res = await request(app).get('/api/does-not-exist');
     expect(res.status).toBe(404);
     expect(res.body.error).toBe('NOT_FOUND');
+  });
+
+  it('seedAdminUser is idempotent and preserves a single admin account', async () => {
+    await seedAdminUser(pool, config);
+    const res = await pool.query('SELECT id, role FROM users WHERE email = $1', [
+      config.adminEmail.toLowerCase()
+    ]);
+    expect(res.rowCount).toBe(1);
+    expect(res.rows[0].role).toBe('admin');
+  });
+
+  it('role middleware enforces 401 without token, 403 for fan, and 200 for admin', async () => {
+    const { requireAuth, requireAdmin } = createAuthMiddleware(pool, config.jwtSecret);
+    const express = (await import('express')).default;
+    const { errorHandler } = await import('../src/errors');
+    const guardApp = express();
+    guardApp.get('/auth', requireAuth, (req, res) => res.json({ role: req.user?.role }));
+    guardApp.get('/admin', requireAuth, requireAdmin, (_req, res) => res.json({ ok: true }));
+    guardApp.use(errorHandler);
+
+    const fanLogin = await request(app).post('/api/auth/login').send({
+      email: fanEmail,
+      password: 'Password123!'
+    });
+    const adminLogin = await request(app).post('/api/auth/login').send({
+      email: config.adminEmail,
+      password: config.adminPassword
+    });
+
+    const noToken = await request(guardApp).get('/admin');
+    expect(noToken.status).toBe(401);
+
+    const fanOnAuth = await request(guardApp)
+      .get('/auth')
+      .set('Authorization', `Bearer ${fanLogin.body.token}`);
+    expect(fanOnAuth.status).toBe(200);
+    expect(fanOnAuth.body.role).toBe('fan');
+
+    const fanOnAdmin = await request(guardApp)
+      .get('/admin')
+      .set('Authorization', `Bearer ${fanLogin.body.token}`);
+    expect(fanOnAdmin.status).toBe(403);
+    expect(fanOnAdmin.body.error).toBe('FORBIDDEN');
+
+    const adminOnAdmin = await request(guardApp)
+      .get('/admin')
+      .set('Authorization', `Bearer ${adminLogin.body.token}`);
+    expect(adminOnAdmin.status).toBe(200);
+    expect(adminOnAdmin.body.ok).toBe(true);
   });
 });
