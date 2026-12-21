@@ -4,6 +4,8 @@ import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
 import { applySchema, createPool, seedDemoMatch } from './db';
 import { MatchSimulator } from './matches/simulator';
+import { InMemoryBroadcaster } from './realtime/broadcaster';
+import { MatchWsHub, wireSimulatorToBroadcaster } from './realtime/wsHub';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -14,8 +16,12 @@ async function main(): Promise<void> {
   await seedAdminUser(pool, config);
 
   const simulator = new MatchSimulator(pool, 'demo', config.ballIntervalMs);
+  const broadcaster = new InMemoryBroadcaster();
   const app = createApp({ pool, config, simulator });
   const server = http.createServer(app);
+  const wsHub = new MatchWsHub(server, pool, broadcaster);
+
+  wireSimulatorToBroadcaster(simulator, broadcaster);
 
   server.listen(config.port, () => {
     console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
@@ -28,14 +34,19 @@ async function main(): Promise<void> {
     shuttingDown = true;
     console.log(`[krikbuzz] ${signal} received, shutting down...`);
     simulator.stop();
-    server.close(async () => {
-      try {
-        await pool.end();
-      } catch (err) {
-        console.error('[krikbuzz] pool close error:', err);
-      }
-      process.exit(0);
-    });
+    void wsHub
+      .close()
+      .catch((err) => console.error('[krikbuzz] ws close error:', err))
+      .finally(() => {
+        server.close(async () => {
+          try {
+            await pool.end();
+          } catch (err) {
+            console.error('[krikbuzz] pool close error:', err);
+          }
+          process.exit(0);
+        });
+      });
     setTimeout(() => process.exit(1), 10_000).unref();
   };
 
