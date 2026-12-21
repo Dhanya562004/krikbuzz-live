@@ -9,6 +9,8 @@ import { ConnectionBadge, ReconnectBanner } from './components/ConnectionBadge';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { PredictionsPanel } from './components/PredictionsPanel';
 import { ScoreboardCard } from './components/ScoreboardCard';
+import { SummaryPanel } from './components/SummaryPanel';
+import { WicketNotifyToggle } from './components/WicketNotifyToggle';
 import { useMatchSocket } from './hooks/useMatchSocket';
 import { ChatMessage, LeaderboardEntry, MatchSummary } from './types';
 
@@ -41,13 +43,18 @@ function MatchCentre({
     handleCustomMessage
   );
 
+  const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
+
   return (
     <div className="stack">
       <div className="toolbar">
         <button type="button" className="btn-secondary" onClick={onBack}>
           ← Matches
         </button>
-        <ConnectionBadge status={status} />
+        <div className="header-actions">
+          <WicketNotifyToggle latestBall={latestBall} />
+          <ConnectionBadge status={status} />
+        </div>
       </div>
 
       <ReconnectBanner status={status} />
@@ -75,6 +82,8 @@ function MatchCentre({
       <LeaderboardPanel matchId={match.id} liveLeaderboard={liveLeaderboard} />
 
       <AskMatchPanel matchId={match.id} />
+
+      <SummaryPanel matchId={match.id} innings={scoreboard?.innings} />
 
       <ChatPanel
         matchId={match.id}

@@ -520,3 +520,21 @@ button:disabled {
   display: grid;
   gap: 0.25rem;
 }
+
+.summary-list {
+  margin: 0.65rem 0 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.summary-item {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.notify-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}

@@ -2,6 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api';
 import { Ball, ConnectionStatus, Scoreboard } from '../types';
 
+function readStoredScoreboard(matchId: string): Scoreboard | null {
+  try {
+    const raw = window.localStorage.getItem(`krikbuzz_last_sb_${matchId}`);
+    return raw ? (JSON.parse(raw) as Scoreboard) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredScoreboard(matchId: string, sb: Scoreboard): void {
+  try {
+    window.localStorage.setItem(`krikbuzz_last_sb_${matchId}`, JSON.stringify(sb));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function readStoredSeq(matchId: string): number {
   try {
     const raw = window.localStorage.getItem(`krikbuzz_last_seq_${matchId}`);
@@ -51,7 +68,7 @@ export function useMatchSocket(
   onCustomMessage?: (msg: Record<string, unknown>) => void
 ): UseMatchSocketResult {
   const [balls, setBalls] = useState<Ball[]>([]);
-  const [scoreboard, setScoreboard] = useState<Scoreboard | null>(null);
+  const [scoreboard, setScoreboard] = useState<Scoreboard | null>(() => readStoredScoreboard(matchId));
   const [status, setStatus] = useState<ConnectionStatus>('reconnecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +104,7 @@ export function useMatchSocket(
         ]);
         if (cancelled) return;
         setScoreboard(sbData.scoreboard);
+        writeStoredScoreboard(matchId, sbData.scoreboard);
         const sorted = mergeBallsSorted([], ballsData.balls);
         setBalls(sorted);
         const maxSeq = sorted.length > 0 ? sorted[sorted.length - 1].seq : 0;
@@ -160,7 +178,9 @@ export function useMatchSocket(
         }
 
         if (msg.type === 'scoreboard' && msg.scoreboard) {
-          setScoreboard(msg.scoreboard as Scoreboard);
+          const nextSb = msg.scoreboard as Scoreboard;
+          setScoreboard(nextSb);
+          writeStoredScoreboard(matchId, nextSb);
           return;
         }
 
