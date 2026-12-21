@@ -37,3 +37,13 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `server/tests/phase1.contract.test.ts`: End-to-end API tests for `/api/health`, signup, duplicate email, role escalation attempt, login, admin login, and `/api/matches`.
 - `docs/DECISIONS.md`: Records every design choice made where the prompt was ambiguous.
 - `docs/LEARN.md`: This study sheet, updated after every phase.
+
+## Phase 2 — Live Feed & Simulator
+- `server/src/matches/teams.ts`: Holds invented fake team rosters and dismissal types so the simulator never uses real player names.
+- `server/src/matches/scoreboard.ts`: Pure functions (`computeScoreboard`, `formatOvers`, `computeRunRate`, `isInningsComplete`) that calculate live score, overs, run rate, target, fall of wickets, and next open over from the `balls` list.
+- `server/src/matches/store.ts`: Expanded with transactional `insertNextBall` (row-locked `MAX(seq)+1` so sequence numbers never skip or duplicate), `getBallsSince`, `getBallsForCycle`, `getMaxSeq`, and `startNewCycle`.
+- `server/src/matches/simulator.ts`: Drives the `"demo"` T20 match forever at `BALL_INTERVAL_MS` (default 3s), rebuilds state from Postgres so restarts never break `seq`, wraps ticks in `try/catch`, saves each ball before notifying listeners, and exposes `start`, `stop`, `reset`, and `step`.
+- `server/src/matches/routes.ts`: Added `GET /api/matches/:id/balls?since=`, `GET /api/matches/:id/scoreboard`, and admin-only `POST /api/matches/:id/simulate`.
+- `server/tests/unit/scoreboard.test.ts`: Unit tests for overs formatting (`12.3`), run rate at 0 balls, wides/no-balls, cycle isolation, innings break, target chase, tie, and run-margin wins.
+- `server/tests/unit/simulator.test.ts`: Unit tests for T20 delivery rolls, non-legal ball handling, over advancement, 10th-wicket innings end, and completed-match stop.
+- `server/tests/phase2.contract.test.ts`: Real Postgres tests for `/balls?since=`, `/scoreboard`, `/simulate` auth (`401`/`403`), gapless `seq`, persist-before-notify ordering, restart resume, and cycle reset keeping `seq` monotonic.
