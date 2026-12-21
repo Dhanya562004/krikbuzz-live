@@ -66,3 +66,12 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `server/tests/phase3.ws.test.ts`: Automated WebSocket tests for unknown match `4404`, disconnect/reconnect replay, buffering-during-replay race safety, invalid `since`, distinct message types, and 50 concurrent clients under 1s.
 - `scripts/loadtest.ts`: Standalone CLI load test that opens 50+ WebSocket clients against a target URL and reports `p50`/`p95`/`max` latency, missed `seq`, and duplicates.
 - `scripts/reconnect-test.ts`: Standalone CLI test simulating offline-then-catch-up against a target URL.
+
+## Phase 4 — Predictions & Leaderboard
+- `server/src/predictions/scoring.ts`: Pure functions for run bucketing (`0-5`, `6-10`, `11+`), exact/adjacent points (`10`, `3`, `0`), and competition tie ranking (`1, 1, 3`).
+- `server/src/predictions/store.ts`: Transactional Postgres helpers for `submitPrediction` (locks match row with `FOR UPDATE`, validates next open over, maps unique violation `23505` to `DUPLICATE_PREDICTION`), idempotent `scoreOverIfComplete` (using `over_results` PK), `getLeaderboard`, and `getMyPredictions`.
+- `server/src/predictions/routes.ts`: Adds `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/mine`, `GET /api/matches/:id/leaderboard`, and `wirePredictionScoring` to score completed overs asynchronously and push live `leaderboard` WebSocket updates.
+- `client/src/components/PredictionsPanel.tsx`: Shows the next open over, three `0-5` / `6-10` / `11+` buttons, locked status, and scored result feedback for each fan's recent picks.
+- `client/src/components/LeaderboardPanel.tsx`: Shows the live ranked leaderboard with instant updates over WebSocket and retry/empty states.
+- `server/tests/unit/predictions.test.ts`: Unit tests for bucket boundaries (`5/6`, `10/11`), exact/adjacent/miss scoring, and competition tie ranking.
+- `server/tests/phase4.contract.test.ts`: Real Postgres tests for auth (`401`), validation (`400`), `NOT_NEXT_OVER`, `OVER_LOCKED`, concurrent duplicate `DUPLICATE_PREDICTION` race, idempotent scoring with extras, cycle isolation, leaderboard ranking, and live WS `leaderboard` updates.
