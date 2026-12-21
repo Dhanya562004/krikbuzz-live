@@ -8,7 +8,7 @@ dotenv.config();
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
-  DATABASE_URL: z.string().min(1).default('postgres://krikbuzz:krikbuzz@localhost:5432/krikbuzz'),
+  DATABASE_URL: z.string().min(1).default('postgres://krikbuzz:krikbuzz@localhost:5433/krikbuzz'),
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().min(1).default('24h'),
   ADMIN_EMAIL: z.string().email().default('admin@krikbuzz.live'),
