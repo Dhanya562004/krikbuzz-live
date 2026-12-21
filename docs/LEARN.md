@@ -107,3 +107,11 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `server/tests/unit/redis.test.ts`: Unit tests for optional Redis mode, pub/sub routing + fallback, atomic simulator lock exclusivity, and rate-limiter fallback.
 - `server/tests/unit/summary.test.ts`: Unit tests for innings summary stats, empty-state 3 highlights, hallucinated-number rejection, and grounded LLM output.
 - `server/tests/phase7.contract.test.ts`: Real Postgres test for `GET /api/matches/:id/summary` validation and grounded 3-highlight output.
+
+## Phase 8 — Polish, Accessibility & Documentation
+- `client/src/App.tsx`: Added a "Skip to match content" link, `id="main-content"` landmark, and loading skeleton placeholders.
+- `client/src/styles.css`: Improved 360px wrapping on `.top-bar` and `.toolbar`, increased `--muted` contrast, added `.skip-link` and `.skeleton` styles with `prefers-reduced-motion`.
+- `docs/ARCHITECTURE.md`: Full Mermaid system diagram, core invariants, and backend module map.
+- `docs/API.md`: Complete REST and WebSocket contract table including exact error codes and message types.
+- `docs/WALKTHROUGH.md`: Plain-English walkthrough answers (reconnect replay sequence diagram, AI grounding pipeline, honest 100k-fan scaling analysis).
+- `README.md`: Final README with local 3-command setup, env vars, test commands, feature status matrix, and honest limitations.
