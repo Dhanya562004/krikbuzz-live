@@ -3,12 +3,13 @@ import { apiFetch } from './api';
 import { useAuth } from './auth/AuthContext';
 import { AuthScreen } from './components/AuthScreen';
 import { BallFeed } from './components/BallFeed';
+import { ChatPanel } from './components/ChatPanel';
 import { ConnectionBadge, ReconnectBanner } from './components/ConnectionBadge';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { PredictionsPanel } from './components/PredictionsPanel';
 import { ScoreboardCard } from './components/ScoreboardCard';
 import { useMatchSocket } from './hooks/useMatchSocket';
-import { LeaderboardEntry, MatchSummary } from './types';
+import { ChatMessage, LeaderboardEntry, MatchSummary } from './types';
 
 function MatchCentre({
   match,
@@ -21,11 +22,16 @@ function MatchCentre({
 }) {
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [leaderboardTick, setLeaderboardTick] = useState(0);
+  const [incomingChat, setIncomingChat] = useState<ChatMessage | null>(null);
 
   const handleCustomMessage = useCallback((msg: Record<string, unknown>) => {
     if (msg.type === 'leaderboard' && Array.isArray(msg.leaderboard)) {
       setLiveLeaderboard(msg.leaderboard as LeaderboardEntry[]);
       setLeaderboardTick((t) => t + 1);
+      return;
+    }
+    if (msg.type === 'chat' && typeof msg.id === 'string') {
+      setIncomingChat(msg as unknown as ChatMessage);
     }
   }, []);
 
@@ -66,6 +72,12 @@ function MatchCentre({
       />
 
       <LeaderboardPanel matchId={match.id} liveLeaderboard={liveLeaderboard} />
+
+      <ChatPanel
+        matchId={match.id}
+        incomingMessage={incomingChat}
+        onRequireAuth={onRequireAuth}
+      />
 
       <BallFeed balls={balls} />
     </div>
