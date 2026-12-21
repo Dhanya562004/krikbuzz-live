@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import path from 'path';
 import { Pool } from 'pg';
 import { LlmClient, OpenAiCompatClient } from './ai/llmClient';
+import { createAiRouter } from './ai/routes';
 import { createAuthRouter } from './auth/routes';
 import { ChatRateLimiter, createChatRouter } from './chat/routes';
 import { AppConfig } from './config';
@@ -83,6 +84,7 @@ export function createApp({
       rateLimiter: chatRateLimiter
     })
   );
+  app.use('/api/matches', createAiRouter(pool, activeLlm));
 
   // Unknown API routes return JSON 404
   app.use('/api', notFoundHandler);

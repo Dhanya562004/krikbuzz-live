@@ -1,4 +1,5 @@
 import http from 'http';
+import { CommentaryQueue, wireCommentaryQueue } from './ai/commentary';
 import { OpenAiCompatClient } from './ai/llmClient';
 import { createApp } from './app';
 import { seedAdminUser } from './auth/seed';
@@ -24,8 +25,15 @@ async function main(): Promise<void> {
   const server = http.createServer(app);
   const wsHub = new MatchWsHub(server, pool, broadcaster);
 
+  const commentaryQueue = new CommentaryQueue(pool, broadcaster, llm, {
+    concurrency: 2,
+    maxQueueSize: 10,
+    timeoutMs: 4000
+  });
+
   wireSimulatorToBroadcaster(simulator, broadcaster);
   wirePredictionScoring(simulator, pool, broadcaster);
+  wireCommentaryQueue(simulator, commentaryQueue);
 
   server.listen(config.port, () => {
     console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
