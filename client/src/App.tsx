@@ -1,15 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from './api';
 import { useAuth } from './auth/AuthContext';
 import { AuthScreen } from './components/AuthScreen';
 import { BallFeed } from './components/BallFeed';
 import { ConnectionBadge, ReconnectBanner } from './components/ConnectionBadge';
+import { LeaderboardPanel } from './components/LeaderboardPanel';
+import { PredictionsPanel } from './components/PredictionsPanel';
 import { ScoreboardCard } from './components/ScoreboardCard';
 import { useMatchSocket } from './hooks/useMatchSocket';
-import { MatchSummary } from './types';
+import { LeaderboardEntry, MatchSummary } from './types';
 
-function MatchCentre({ match, onBack }: { match: MatchSummary; onBack: () => void }) {
-  const { balls, scoreboard, status, loading, error, retry } = useMatchSocket(match.id);
+function MatchCentre({
+  match,
+  onBack,
+  onRequireAuth
+}: {
+  match: MatchSummary;
+  onBack: () => void;
+  onRequireAuth: () => void;
+}) {
+  const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[] | null>(null);
+  const [leaderboardTick, setLeaderboardTick] = useState(0);
+
+  const handleCustomMessage = useCallback((msg: Record<string, unknown>) => {
+    if (msg.type === 'leaderboard' && Array.isArray(msg.leaderboard)) {
+      setLiveLeaderboard(msg.leaderboard as LeaderboardEntry[]);
+      setLeaderboardTick((t) => t + 1);
+    }
+  }, []);
+
+  const { balls, scoreboard, status, loading, error, retry } = useMatchSocket(
+    match.id,
+    handleCustomMessage
+  );
 
   return (
     <div className="stack">
@@ -34,6 +57,15 @@ function MatchCentre({ match, onBack }: { match: MatchSummary; onBack: () => voi
       )}
 
       {scoreboard && <ScoreboardCard match={match} scoreboard={scoreboard} />}
+
+      <PredictionsPanel
+        matchId={match.id}
+        scoreboard={scoreboard}
+        lastLeaderboardTick={leaderboardTick}
+        onRequireAuth={onRequireAuth}
+      />
+
+      <LeaderboardPanel matchId={match.id} liveLeaderboard={liveLeaderboard} />
 
       <BallFeed balls={balls} />
     </div>
@@ -92,7 +124,11 @@ export default function App() {
         {showAuth ? (
           <AuthScreen onDone={() => setShowAuth(false)} />
         ) : activeMatch ? (
-          <MatchCentre match={activeMatch} onBack={() => setSelectedMatchId(null)} />
+          <MatchCentre
+            match={activeMatch}
+            onBack={() => setSelectedMatchId(null)}
+            onRequireAuth={() => setShowAuth(true)}
+          />
         ) : (
           <section aria-labelledby="matches-heading">
             <h2 id="matches-heading">Matches</h2>

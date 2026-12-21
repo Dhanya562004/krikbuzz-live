@@ -388,3 +388,62 @@ button:disabled {
 .full-width {
   width: 100%;
 }
+
+.stack-tight {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.55rem;
+}
+
+.bucket-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.bucket-btn {
+  padding: 0.5rem 0.4rem;
+  font-size: 0.88rem;
+}
+
+.pred-history {
+  margin-top: 0.85rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
+}
+
+.mini-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.45rem 0 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.mini-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  font-size: 0.88rem;
+}
+
+.success-text {
+  color: #86efac;
+  margin: 0.4rem 0 0;
+}
+
+.pts-exact {
+  color: #86efac;
+  font-weight: 700;
+  font-size: 0.82rem;
+}
+
+.pts-adj {
+  color: #fcd34d;
+  font-weight: 700;
+  font-size: 0.82rem;
+}

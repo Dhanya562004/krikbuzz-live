@@ -61,3 +61,28 @@ export interface Scoreboard {
 }
 
 export type ConnectionStatus = 'live' | 'reconnecting' | 'offline';
+
+export type PredictionBucket = '0-5' | '6-10' | '11+';
+
+export interface Prediction {
+  id: string;
+  matchId: string;
+  userId: string;
+  cycle: number;
+  innings: 1 | 2;
+  over: number;
+  bucket: PredictionBucket;
+  points: number | null;
+  scored: boolean;
+  actualRuns: number | null;
+  actualBucket: PredictionBucket | null;
+  createdAt: string;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+  predictions: number;
+}
