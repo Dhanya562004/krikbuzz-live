@@ -75,3 +75,12 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `client/src/components/LeaderboardPanel.tsx`: Shows the live ranked leaderboard with instant updates over WebSocket and retry/empty states.
 - `server/tests/unit/predictions.test.ts`: Unit tests for bucket boundaries (`5/6`, `10/11`), exact/adjacent/miss scoring, and competition tie ranking.
 - `server/tests/phase4.contract.test.ts`: Real Postgres tests for auth (`401`), validation (`400`), `NOT_NEXT_OVER`, `OVER_LOCKED`, concurrent duplicate `DUPLICATE_PREDICTION` race, idempotent scoring with extras, cycle isolation, leaderboard ranking, and live WS `leaderboard` updates.
+
+## Phase 5 — Fan Chat & Moderation
+- `server/src/ai/llmClient.ts`: Small OpenAI-compatible HTTP client driven by `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` with timeouts (`AbortController`) plus a reusable `CircuitBreaker`.
+- `server/src/chat/moderation.ts`: Fast-first moderation — local blocklist/regex/leetspeak/obfuscation check first, then optional LLM strict JSON check (`temperature: 0`, 3s timeout) that safely falls back to the local result on error or timeout; also includes `escapeHtml`.
+- `server/src/chat/store.ts`: Plain SQL helpers to persist accepted chat messages and fetch the last 50 messages in chronological order.
+- `server/src/chat/routes.ts`: Implements `GET /api/matches/:id/chat?limit=50` and auth-protected `POST /api/matches/:id/chat` with `5 / 10s` per-user rate limit (`429` + `Retry-After`), moderation (`422`, never stored or broadcast), HTML escaping, and WebSocket `chat` broadcast.
+- `client/src/components/ChatPanel.tsx`: Mobile-first fan chat with history loading, live WebSocket append, empty/loading/error/retry states, sign-in prompt, and clear moderation/rate-limit alerts.
+- `server/tests/unit/moderation.test.ts`: Unit tests for HTML escaping, normal banter, obfuscation blocking, LLM JSON block, invalid JSON fallback, and timeout fallback.
+- `server/tests/phase5.contract.test.ts`: Real Postgres + WebSocket tests for auth (`401`), validation (`400`), XSS escaping, live WS delivery, `422` non-persistence/non-broadcast, LLM timeout fallback, and `429` rate limit with `Retry-After`.
