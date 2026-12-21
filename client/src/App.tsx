@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from './api';
 import { useAuth } from './auth/AuthContext';
+import { AskMatchPanel } from './components/AskMatchPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { BallFeed } from './components/BallFeed';
 import { ChatPanel } from './components/ChatPanel';
@@ -72,6 +73,8 @@ function MatchCentre({
       />
 
       <LeaderboardPanel matchId={match.id} liveLeaderboard={liveLeaderboard} />
+
+      <AskMatchPanel matchId={match.id} />
 
       <ChatPanel
         matchId={match.id}
