@@ -84,3 +84,12 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `client/src/components/ChatPanel.tsx`: Mobile-first fan chat with history loading, live WebSocket append, empty/loading/error/retry states, sign-in prompt, and clear moderation/rate-limit alerts.
 - `server/tests/unit/moderation.test.ts`: Unit tests for HTML escaping, normal banter, obfuscation blocking, LLM JSON block, invalid JSON fallback, and timeout fallback.
 - `server/tests/phase5.contract.test.ts`: Real Postgres + WebSocket tests for auth (`401`), validation (`400`), XSS escaping, live WS delivery, `422` non-persistence/non-broadcast, LLM timeout fallback, and `429` rate limit with `Retry-After`.
+
+## Phase 6 — AI Features (Commentary & Grounded Ask)
+- `server/src/ai/verify.ts`: Shared helpers that extract numbers from text, verify every claimed number exists in source facts (`allNumbersGrounded`), and enforce single-line / max-word limits.
+- `server/src/ai/commentary.ts`: Bounded async `CommentaryQueue` (concurrency `2`, drops oldest if backed up), deterministic template fallback, 20-word/single-line/number post-check, `CircuitBreaker` (5 fails → 60s template-only), DB update, and `{ type: "commentary", seq, text }` broadcast that never delays live balls.
+- `server/src/ai/ask.ts`: Grounded Q&A pipeline — prompt-injection & unsupported-topic guards, LLM intent classifier with keyword fallback, whitelisted parameterized SQL facts, number verification on optional LLM phrasing, and safe refusal sentence.
+- `server/src/ai/routes.ts`: Exposes `POST /api/matches/:id/ask` (always `200 { answer }`, even for refusals; `400` on missing/blank question; `404` on unknown match).
+- `client/src/components/AskMatchPanel.tsx`: Mobile-first "Ask the match" UI with clickable example question chips, loading/error/retry states, and live grounded answers.
+- `server/tests/unit/ai.test.ts`: Unit tests for number grounding, 20-word/single-line checks, hallucination rejection, circuit breaker opening after 5 failures, and table-driven intent classification (including prompt injection and refusals).
+- `server/tests/phase6.contract.test.ts`: Real Postgres + WS tests verifying ball broadcasts arrive **before** slow AI commentary, commentary persists to DB, `ask` refuses prompt injections with `200`, rejects hallucinated `200`, and falls back to keyword+template on LLM timeout.
