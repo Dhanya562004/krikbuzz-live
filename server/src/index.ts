@@ -7,8 +7,8 @@ import { loadConfig } from './config';
 import { applySchema, createPool, seedDemoMatch } from './db';
 import { MatchSimulator } from './matches/simulator';
 import { wirePredictionScoring } from './predictions/routes';
-import { InMemoryBroadcaster } from './realtime/broadcaster';
 import { MatchWsHub, wireSimulatorToBroadcaster } from './realtime/wsHub';
+import { createRealtimeAdapters } from './redis/redisClient';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -18,13 +18,20 @@ async function main(): Promise<void> {
   await seedDemoMatch(pool);
   await seedAdminUser(pool, config);
 
-  const simulator = new MatchSimulator(pool, 'demo', config.ballIntervalMs);
-  const broadcaster = new InMemoryBroadcaster();
+  const adapters = await createRealtimeAdapters(config.redisUrl);
+  const { broadcaster, chatRateLimiter, simulatorLock } = adapters;
+
+  const simulator = new MatchSimulator(
+    pool,
+    'demo',
+    config.ballIntervalMs,
+    6000,
+    simulatorLock
+  );
   const llm = new OpenAiCompatClient(config);
-  const app = createApp({ pool, config, simulator, broadcaster, llm });
+  const app = createApp({ pool, config, simulator, broadcaster, llm, chatRateLimiter });
   const server = http.createServer(app);
   const wsHub = new MatchWsHub(server, pool, broadcaster);
-
   const commentaryQueue = new CommentaryQueue(pool, broadcaster, llm, {
     concurrency: 2,
     maxQueueSize: 10,
@@ -36,7 +43,9 @@ async function main(): Promise<void> {
   wireCommentaryQueue(simulator, commentaryQueue);
 
   server.listen(config.port, () => {
-    console.log(`[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv})`);
+    console.log(
+      `[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv}, realtime=${adapters.mode})`
+    );
     simulator.start();
   });
 
@@ -48,7 +57,8 @@ async function main(): Promise<void> {
     simulator.stop();
     void wsHub
       .close()
-      .catch((err) => console.error('[krikbuzz] ws close error:', err))
+      .then(() => adapters.close())
+      .catch((err) => console.error('[krikbuzz] realtime close error:', err))
       .finally(() => {
         server.close(async () => {
           try {

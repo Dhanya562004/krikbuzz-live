@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { AlwaysLeaderLock, SimulatorLock } from '../redis/simLock';
 import { Ball, ExtraType, MatchSummary } from '../types';
 import { computeScoreboard, isInningsComplete, Scoreboard } from './scoreboard';
 import {
@@ -189,6 +190,7 @@ export class MatchSimulator {
   private readonly matchId: string;
   private readonly intervalMs: number;
   private readonly cyclePauseMs: number;
+  private readonly lock: SimulatorLock;
   private readonly listeners = new Set<BallEventListener>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -199,12 +201,14 @@ export class MatchSimulator {
     pool: Pool,
     matchId: string = 'demo',
     intervalMs: number = 3000,
-    cyclePauseMs: number = 6000
+    cyclePauseMs: number = 6000,
+    lock: SimulatorLock = new AlwaysLeaderLock()
   ) {
     this.pool = pool;
     this.matchId = matchId;
     this.intervalMs = intervalMs;
     this.cyclePauseMs = cyclePauseMs;
+    this.lock = lock;
   }
 
   onBall(listener: BallEventListener): () => void {
@@ -232,6 +236,7 @@ export class MatchSimulator {
       clearInterval(this.timer);
       this.timer = null;
     }
+    void this.lock.release();
     console.log(`[simulator] stopped for "${this.matchId}"`);
   }
 
@@ -267,6 +272,12 @@ export class MatchSimulator {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      // Only the single lock leader emits automatic balls in multi-instance mode.
+      const hasLock = this.lock.isLeader()
+        ? await this.lock.renew()
+        : await this.lock.tryAcquire();
+      if (!hasLock) return;
+
       await this.emitOneBall(false, Math.random);
     } catch (err) {
       console.error('[simulator] tick error (continuing loop):', err instanceof Error ? err.message : err);
