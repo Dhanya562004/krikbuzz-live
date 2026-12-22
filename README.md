@@ -6,12 +6,12 @@ A real-time cricket match centre built for a solo 5-day hackathon round.
 - **Database:** PostgreSQL with plain SQL (`pg`, no ORM). Schema in [`db/schema.sql`](db/schema.sql) is applied idempotently on every boot.
 - **Optional scaling layer:** When `REDIS_URL` is set, Redis powers pub/sub fan-out, a distributed simulator leader lock, and a shared chat rate limiter. Without `REDIS_URL`, the server runs seamlessly in single-instance mode.
 
-## Live Deployment Status
+## Live Deployment
 
-- **Live public URL:** _Pending — not deployed to a public cloud host yet._ No cloud CLI/account is configured in this workspace (`railway`, `flyctl`, `render`, `gcloud`, `aws`, and `doctl` are not installed; `az` is not logged in; no git remote is set).
-- **Demo admin login (configured via env vars; change for production):**
-  - Email: `admin@krikbuzz.live` (default `ADMIN_EMAIL` in `.env.example`)
-  - Password: set via `ADMIN_PASSWORD` in `.env` (default local dev value is in `.env.example`; never commit real production credentials)
+- **Live URL:** https://krikbuzz-live-hhv8.onrender.com
+- **Test logins:**
+  - **Fan account:** Sign up directly on the site (or `POST /api/auth/signup` with `{ email, password, name }`). Signups always receive role `"fan"`.
+  - **Admin account:** Configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables (default local dev email in `.env.example` is `admin@krikbuzz.live`; production uses a custom `ADMIN_PASSWORD` — do not commit real production credentials).
 
 ## Run Locally in 3 Commands
 
@@ -25,9 +25,9 @@ npm install && npm run build && npm start
 
 Open `http://localhost:3000`.
 
-## Environment Variables
+## Environment Variables (`.env.example`)
 
-See [`.env.example`](.env.example):
+Copy [`.env.example`](.env.example) to `.env` for local runs. All values in `.env.example` are placeholders only:
 
 | Variable | Purpose |
 |----------|---------|
@@ -40,16 +40,16 @@ See [`.env.example`](.env.example):
 | `NODE_ENV` | `development`, `test`, or `production` |
 | `CORS_ORIGIN` | Allowed browser origin(s) in production |
 | `BALL_INTERVAL_MS` | Ball simulator interval in ms (default `3000`) |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-compatible LLM API (Gemini / Groq / OpenRouter) |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-compatible LLM API (Gemini / Groq / OpenRouter); leave `LLM_API_KEY` blank for deterministic fallbacks |
 | `REDIS_URL` | Optional Redis URL (enables pub/sub, sim lock, and shared chat limiter) |
 
 ## Run Tests & Load Tests
 
 ```bash
-npm test                                                    # Full unit + Postgres + WS test suite
-npm run test:unit                                           # DB-free unit tests only
-npx tsx scripts/loadtest.ts http://localhost:3000 demo 50   # 50-client WS fan-out benchmark
-npx tsx scripts/reconnect-test.ts http://localhost:3000     # Disconnect + replay gap/dupe check
+npm test                                                                     # Full unit + Postgres + WS test suite
+npm run test:unit                                                            # DB-free unit tests only
+npx tsx scripts/loadtest.ts https://krikbuzz-live-hhv8.onrender.com demo 50  # 50-client WS fan-out benchmark
+npx tsx scripts/reconnect-test.ts https://krikbuzz-live-hhv8.onrender.com    # Disconnect + replay gap/dupe check
 ```
 
 ## Architecture
@@ -62,36 +62,40 @@ flowchart LR
   App -. "optional LLM_API_KEY" .-> LLM["OpenAI-compatible LLM"]
 ```
 
-Full module breakdown in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram, data model, and scaling trade-offs (including what breaks first at 100,000 fans).
 
-## Feature Status Matrix (Honest)
+## Feature Status (Honest)
 
-| Feature | Status | Notes |
-|---------|--------|-------|
-| Health, Auth (JWT, roles, admin seed, rate limit), Matches API | **Implemented & tested** | Tested against local Docker Postgres |
-| Continuous T20 ball simulator (3s loop, gapless `seq`, restart resume) | **Implemented & tested** | Verified across real process restart |
-| Pure `computeScoreboard` (overs, run rate, extras, wickets, cycles) | **Implemented & tested** | Unit + contract tests |
-| WS hub (buffering-during-replay, single stringify, heartbeat) | **Implemented & tested** | 50-client loadtest passed (`p50 3ms, p95 5ms, max 6ms`) |
-| React Match Centre (reconnect backoff+jitter, dedupe, 360px, a11y) | **Implemented & built** | Build green; interactive browser check pending Chrome remote debugging |
-| Next-over predictions (tx lock, unique constraint, idempotent scoring, live leaderboard) | **Implemented & tested** | Includes concurrent duplicate race test |
-| Fan chat (5/10s rate limit, XSS escape, local + LLM moderation w/ 3s timeout) | **Implemented & tested** | Blocked messages never stored or broadcast |
-| Non-blocking AI commentary (queue, circuit breaker, template fallback) | **Implemented & tested** | Verified live ball arrives before slow commentary |
-| Grounded Ask-the-Match (whitelisted SQL intents, injection guard, verifier) | **Implemented & tested** | Always returns HTTP `200` including refusals |
-| 3-highlight grounded innings summary | **Implemented & tested** | Verified against Postgres deliveries |
-| Optional Redis pub/sub, simulator leader lock, shared rate limit | **Implemented & tested** | Mock unit tests + real Redis 7 smoke test (see Phase 8 report) |
-| PWA manifest, service worker, offline scorecard cache, wicket alerts | **Implemented & built** | Not interactively verified in browser (Chrome remote debugging off) |
-| Public cloud deployment (`wss://` + managed Postgres) | **Pending** | Requires user cloud host authorization & env configuration |
+| ID | Feature | Status | Notes |
+|----|---------|--------|-------|
+| M1 | Auth (JWT signup/login, roles, admin seed, auth rate limit) | **done** | Tested locally + live (`201`, `409`, `401` same msg, `200`, role escalation blocked). Live admin `POST /simulate` `200` not run without custom prod password |
+| M2 | Match list, ball simulator (3s T20, cycles, restart resume) | **done** | Verified locally (restart resume) and live on Render (`cycle 1 -> 2`, `seq` monotonic through `265+`) |
+| M3 | Pure `computeScoreboard` (wides, no-balls, wickets, `12.3`, RR w/ 0-ball guard) | **done** | Unit tests pass; live scoreboard returns accurate runs, wickets, overs, RR |
+| M4 | Realtime WS hub (buffer-then-flush replay, single stringify, reconnect) | **done** | Live 50-client `loadtest.ts` passed (`p50 2ms, p95 72ms, max 156ms`, 0 missed, 0 dupes); live `reconnect-test.ts` passed (`248` contiguous balls) |
+| M5 | Next-over predictions (lock on ball 1, unique constraint, 10/3/0, leaderboard) | **done** | Local concurrent 5-parallel race test passes; live `201` + `409 DUPLICATE_PREDICTION` verified |
+| M6 | Fan chat (5/10s rate limit, XSS escape, local + LLM moderation) | **done** | Local tests pass; live `422` abuse block + `429` (`Retry-After: 6`) on 6th clean message verified. Live LLM moderation not verified (fallback active on Render) |
+| M7 | AI commentary + grounded Ask-the-Match + prompt-injection guard | **partial** | Guardrails, refusals, template fallbacks, and non-blocking broadcast verified locally & live; real LLM key is **not** active on Render yet (live responses came from deterministic templates) |
+| G1 | Redis pub/sub, distributed simulator lock, shared rate limit | **partial** | Implemented and unit-tested with mocks only; **not** tested against a live Redis server |
+| G2 | 3-highlight grounded innings summary | **done** | Returns 3 grounded highlights locally & live (`source: "template"` on Render until real LLM key is set) |
+| Bonus | PWA manifest, service worker, offline scorecard cache, wicket alerts | **partial** | Built and served (`200` on `/sw.js` and `/manifest.webmanifest`), **not** interactively verified in a real browser |
+
+## AI Usage Log
+
+| Tool | What It Was Used For | What Was Changed / Verified by Hand |
+|------|----------------------|--------------------------------------|
+| Antigravity AI coding assistant (Gemini) | Planning phases, writing server/client TypeScript, SQL schema, unit/contract tests, loadtest/reconnect scripts, and docs (`ARCHITECTURE.md`, `API.md`, `WALKTHROUGH.md`, `LEARN.md`) | Fixed Docker Postgres host port clash (`5432 -> 5433`), fixed contract test import paths, fixed Express v5 `req.params.id` typing, fixed `phase4` test assertion (Alice's cumulative 13 pts), fixed `redis.test.ts` mock `eval` arg index, ran real Postgres + live Render contract/WS/reconnect checks, audited git history for secrets |
 
 ## Known Limitations
 
-- **No public deployment yet:** Live URL checks (`wss://` behind proxy, incognito browser check, live 50-client loadtest) remain pending until hosted.
-- **No browser automation run on this machine:** Chrome remote debugging (`DevToolsActivePort`) was unavailable, so 360px layout, keyboard focus, service worker offline mode, and wicket Notification popups need one manual pass in a real browser.
-- **Single-process replay queries Postgres directly:** At very large reconnect storms (10,000+ simultaneous reconnects), recent balls should be cached in memory or Redis.
+- **Render Free cold starts:** The free instance sleeps after ~15 minutes of inactivity (~30–60s cold start; simulator pauses while asleep and resumes cleanly from `MAX(seq)` on wake).
+- **Real LLM key not yet verified on Render:** Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` on Render to verify live LLM commentary, moderation, Ask phrasing, and summaries.
+- **No automated incognito/browser pass yet:** Chrome remote debugging (`DevToolsActivePort`) is unavailable in this environment, so incognito UI login, 360px layout, keyboard focus, PWA offline mode, and wicket notifications require a manual browser check.
+- **Redis tested with mocks only:** Needs a live Redis instance (`REDIS_URL`) to verify multi-instance pub/sub end-to-end.
 - **Two backend files slightly exceed 300 lines:** `server/src/ai/ask.ts` (416 lines) and `server/src/matches/simulator.ts` (341 lines).
 
 ## Documentation
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System architecture & invariants
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System architecture, data model, and scaling trade-offs
 - [`docs/API.md`](docs/API.md) — Exact REST & WebSocket contract
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — Decisions made on spec ambiguities
 - [`docs/LEARN.md`](docs/LEARN.md) — Plain-English guide to every file
