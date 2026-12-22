@@ -35,7 +35,7 @@ export function createMatchesRouter(
   router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const matches = await listMatches(pool);
-      res.status(200).json({ matches });
+      res.status(200).json(matches);
     } catch (err) {
       next(err);
     }

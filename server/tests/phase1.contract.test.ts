@@ -127,12 +127,13 @@ describe('Phase 1 contract tests', () => {
     expect(res.body.user.role).toBe('admin');
   });
 
-  it('GET /api/matches includes the demo match', async () => {
+  it('GET /api/matches returns an array including the demo match', async () => {
     const res = await request(app).get('/api/matches');
     expect(res.status).toBe(200);
-    expect(Array.isArray(res.body.matches)).toBe(true);
-    const demo = res.body.matches.find((m: { id: string }) => m.id === 'demo');
+    expect(Array.isArray(res.body)).toBe(true);
+    const demo = res.body.find((m: { id: string }) => m.id === 'demo');
     expect(demo).toBeDefined();
+    expect(demo.name).toBeTruthy();
     expect(demo.teams).toHaveLength(2);
     expect(demo.status).toBe('live');
   });

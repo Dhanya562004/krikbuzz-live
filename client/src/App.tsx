@@ -125,8 +125,8 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<{ matches: MatchSummary[] }>('/api/matches');
-      setMatches(data.matches ?? []);
+      const data = await apiFetch<MatchSummary[]>('/api/matches');
+      setMatches(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load matches');
     } finally {
