@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LlmClient } from '../ai/llmClient';
+import { LlmBudgetError, LlmClient } from '../ai/llmClient';
 
 export interface ModerationResult {
   allowed: boolean;
@@ -123,8 +123,8 @@ export async function moderateChatMessage(
     return local;
   }
 
-  // 2. If LLM is not configured, rely on local check only.
-  if (!llm || !llm.isConfigured()) {
+  // 2. If LLM is not configured or rate-limit paused, rely on local check only.
+  if (!llm || !llm.isConfigured() || (llm.canCall && !llm.canCall('high'))) {
     return local;
   }
 
@@ -135,6 +135,7 @@ export async function moderateChatMessage(
       timeoutMs,
       maxTokens: 400,
       jsonMode: true,
+      priority: 'high',
       messages: [
         {
           role: 'system',
@@ -157,6 +158,9 @@ export async function moderateChatMessage(
       source: 'llm'
     };
   } catch (err) {
+    if (err instanceof LlmBudgetError) {
+      return local;
+    }
     console.warn(
       '[moderation] LLM check failed, falling back to local result:',
       err instanceof Error ? err.message : err

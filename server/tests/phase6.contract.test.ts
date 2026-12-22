@@ -110,17 +110,24 @@ describe('Phase 6 non-blocking commentary & grounded Ask-the-Match', () => {
     let ballAt = 0;
     let commAt = 0;
     let commText = '';
+    let commSource = '';
 
     const bothReceived = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Timed out waiting for ball + commentary')), 4000);
       ws.on('message', (raw) => {
-        const msg = JSON.parse(raw.toString()) as { type: string; seq?: number; text?: string };
+        const msg = JSON.parse(raw.toString()) as {
+          type: string;
+          seq?: number;
+          text?: string;
+          commentarySource?: string;
+        };
         if (msg.type === 'ball' && msg.seq === 1) {
           ballAt = Date.now();
         }
         if (msg.type === 'commentary' && msg.seq === 1) {
           commAt = Date.now();
           commText = msg.text ?? '';
+          commSource = msg.commentarySource ?? '';
           clearTimeout(timer);
           resolve();
         }
@@ -137,11 +144,14 @@ describe('Phase 6 non-blocking commentary & grounded Ask-the-Match', () => {
     expect(ballAt - start).toBeLessThan(200);
     expect(commAt - ballAt).toBeGreaterThanOrEqual(250);
     expect(commText).toBe('FOUR! Crisp boundary for 4 runs.');
+    expect(commSource).toBe('llm');
 
-    const dbRow = await pool.query('SELECT commentary FROM balls WHERE match_id = $1 AND seq = 1', [
-      'demo'
-    ]);
+    const dbRow = await pool.query(
+      'SELECT commentary, commentary_source FROM balls WHERE match_id = $1 AND seq = 1',
+      ['demo']
+    );
     expect(dbRow.rows[0].commentary).toBe(commText);
+    expect(dbRow.rows[0].commentary_source).toBe('llm');
   });
 
   it('POST /api/matches/:id/ask validates question (400) and unknown match (404)', async () => {

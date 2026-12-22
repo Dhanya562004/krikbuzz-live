@@ -68,7 +68,19 @@ const BallRow = React.memo(function BallRow({ ball }: { ball: Ball }) {
           {ballSummaryText(ball)}
           <span className="muted small"> · #{ball.seq}</span>
         </div>
-        {ball.commentary && <div className="ball-commentary">{ball.commentary}</div>}
+        {ball.commentary && (
+          <div className="ball-commentary">
+            {ball.commentary}{' '}
+            {ball.commentarySource && (
+              <span
+                className={`commentary-badge ${ball.commentarySource === 'llm' ? 'commentary-badge-llm' : 'commentary-badge-template'}`}
+                aria-label={ball.commentarySource === 'llm' ? 'AI-generated commentary' : 'Template commentary'}
+              >
+                {ball.commentarySource === 'llm' ? 'AI' : 'Template'}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </li>
   );

@@ -72,7 +72,7 @@ export interface UseMatchSocketResult {
   loading: boolean;
   error: string | null;
   retry: () => void;
-  updateBallCommentary: (seq: number, commentary: string) => void;
+  updateBallCommentary: (seq: number, commentary: string, commentarySource?: 'llm' | 'template' | null) => void;
   lastSeq: number;
 }
 
@@ -91,11 +91,18 @@ export function useMatchSocket(
   const onCustomRef = useRef(onCustomMessage);
   onCustomRef.current = onCustomMessage;
 
-  const updateBallCommentary = useCallback((seq: number, commentary: string) => {
-    setBalls((prev) =>
-      prev.map((b) => (b.seq === seq ? { ...b, commentary } : b))
-    );
-  }, []);
+  const updateBallCommentary = useCallback(
+    (seq: number, commentary: string, commentarySource?: 'llm' | 'template' | null) => {
+      setBalls((prev) =>
+        prev.map((b) =>
+          b.seq === seq
+            ? { ...b, commentary, commentarySource: commentarySource ?? b.commentarySource ?? null }
+            : b
+        )
+      );
+    },
+    []
+  );
 
   const retry = useCallback(() => {
     setError(null);
@@ -216,7 +223,11 @@ export function useMatchSocket(
         }
 
         if (msg.type === 'commentary' && typeof msg.seq === 'number' && typeof msg.text === 'string') {
-          updateBallCommentary(msg.seq, msg.text);
+          const source =
+            msg.commentarySource === 'llm' || msg.commentarySource === 'template'
+              ? msg.commentarySource
+              : null;
+          updateBallCommentary(msg.seq, msg.text, source);
           return;
         }
 

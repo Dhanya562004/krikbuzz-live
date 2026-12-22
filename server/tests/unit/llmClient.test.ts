@@ -1,5 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OpenAiCompatClient } from '../../src/ai/llmClient';
+import {
+  COMMENTARY_DAILY_RESERVE,
+  COMMENTARY_MIN_INTERVAL_MS,
+  MIN_RATE_LIMIT_PAUSE_MS,
+  OpenAiCompatClient,
+  parseRetryAfterMs
+} from '../../src/ai/llmClient';
+import {
+  generateBallCommentary,
+  isNotableBall
+} from '../../src/ai/commentary';
+import { CircuitBreaker } from '../../src/ai/llmClient';
+import { classifyIntent } from '../../src/ai/ask';
+import { moderateChatMessage } from '../../src/chat/moderation';
+import { Ball } from '../../src/types';
 
 describe('OpenAiCompatClient reasoning model handling', () => {
   afterEach(() => {
@@ -129,5 +143,273 @@ describe('OpenAiCompatClient reasoning model handling', () => {
     });
     expect(sentBody.reasoning_effort).toBeUndefined();
     expect(out).toBe('Clean dot ball!');
+  });
+});
+
+const baseBall: Ball = {
+  matchId: 'demo',
+  seq: 1,
+  cycle: 1,
+  innings: 1,
+  over: 0,
+  ballInOver: 1,
+  legal: true,
+  batter: 'Aarav Nair',
+  bowler: 'Chirag Bansal',
+  runsBat: 0,
+  extras: 0,
+  extraType: null,
+  totalRuns: 0,
+  wicket: false,
+  dismissal: null,
+  commentary: null,
+  commentarySource: null,
+  createdAt: '2026-01-01T00:00:00.000Z'
+};
+
+describe('LLM budget tracking, reserve, notable-only, and 429 pause/resume', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('parses rate-limit headers and retry-after (seconds, date, minimum 60s)', async () => {
+    const now = Date.parse('2026-12-22T07:00:00.000Z');
+    expect(parseRetryAfterMs('5', now)).toBe(MIN_RATE_LIMIT_PAUSE_MS);
+    expect(parseRetryAfterMs('120', now)).toBe(120_000);
+    expect(parseRetryAfterMs('2026-12-22T07:03:00.000Z', now)).toBe(180_000);
+    expect(parseRetryAfterMs(null, now)).toBe(MIN_RATE_LIMIT_PAUSE_MS);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: 'ok' } }]
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ratelimit-remaining-requests': '74',
+            'x-ratelimit-remaining-tokens': '5120'
+          }
+        }
+      )
+    );
+
+    const client = new OpenAiCompatClient(
+      {
+        llmBaseUrl: 'https://api.groq.com/openai/v1',
+        llmApiKey: 'test-placeholder-key',
+        llmModel: 'openai/gpt-oss-20b'
+      },
+      () => now
+    );
+
+    await client.complete({ messages: [{ role: 'user', content: 'hi' }] });
+    expect(client.getBudgetState()).toMatchObject({
+      remainingRequests: 74,
+      remainingTokens: 5120
+    });
+  });
+
+  it('respects daily reserve (>60) for commentary while allowing high-priority calls', async () => {
+    let now = Date.parse('2026-12-22T07:00:00.000Z');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: 'FOUR! Aarav Nair drives Chirag Bansal for 4.' } }]
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ratelimit-remaining-requests': String(COMMENTARY_DAILY_RESERVE),
+            'x-ratelimit-remaining-tokens': '4000'
+          }
+        }
+      )
+    );
+
+    const client = new OpenAiCompatClient(
+      {
+        llmBaseUrl: 'https://api.groq.com/openai/v1',
+        llmApiKey: 'test-placeholder-key',
+        llmModel: 'openai/gpt-oss-20b'
+      },
+      () => now
+    );
+
+    const fourBall: Ball = { ...baseBall, runsBat: 4, totalRuns: 4 };
+    const job = { ball: fourBall, runs: 4, wickets: 0, overs: '0.1' };
+
+    // First call learns remaining=60 from headers.
+    expect(client.canCall('commentary')).toBe(true);
+    const first = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(first.source).toBe('llm');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // After 15s, remaining is exactly 60 (not > 60) -> commentary MUST skip LLM completely.
+    now += COMMENTARY_MIN_INTERVAL_MS + 1;
+    expect(client.canCall('commentary')).toBe(false);
+    expect(client.canCall('high')).toBe(true);
+
+    const second = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(second.source).toBe('template');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // High-priority call still proceeds despite daily reserve.
+    await client.complete({ messages: [{ role: 'user', content: 'ask' }], priority: 'high' });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows LLM commentary only on notable balls and enforces 1 call per 15s', async () => {
+    let now = Date.parse('2026-12-22T07:00:00.000Z');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: 'FOUR! Aarav Nair drives Chirag Bansal for 4.' } }]
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ratelimit-remaining-requests': '90'
+          }
+        }
+      )
+    );
+
+    const client = new OpenAiCompatClient(
+      {
+        llmBaseUrl: 'https://api.groq.com/openai/v1',
+        llmApiKey: 'test-placeholder-key',
+        llmModel: 'openai/gpt-oss-20b'
+      },
+      () => now
+    );
+
+    const dotBall: Ball = { ...baseBall, ballInOver: 1, runsBat: 0, totalRuns: 0 };
+    const singleBall: Ball = { ...baseBall, ballInOver: 2, runsBat: 1, totalRuns: 1 };
+    const fourBall: Ball = { ...baseBall, ballInOver: 3, runsBat: 4, totalRuns: 4 };
+    const sixBall: Ball = { ...baseBall, ballInOver: 4, runsBat: 6, totalRuns: 6 };
+    const wicketBall: Ball = { ...baseBall, ballInOver: 5, wicket: true, dismissal: 'bowled' };
+    const lastBall: Ball = { ...baseBall, ballInOver: 6, legal: true, runsBat: 0, totalRuns: 0 };
+    const wideSixth: Ball = { ...baseBall, ballInOver: 6, legal: false, extraType: 'wide', extras: 1, totalRuns: 1 };
+
+    expect(isNotableBall(dotBall)).toBe(false);
+    expect(isNotableBall(singleBall)).toBe(false);
+    expect(isNotableBall(wideSixth)).toBe(false);
+    expect(isNotableBall(fourBall)).toBe(true);
+    expect(isNotableBall(sixBall)).toBe(true);
+    expect(isNotableBall(wicketBall)).toBe(true);
+    expect(isNotableBall(lastBall)).toBe(true);
+
+    // Non-notable dot ball never hits fetch.
+    const dotRes = await generateBallCommentary(
+      { ball: dotBall, runs: 0, wickets: 0, overs: '0.1' },
+      client,
+      new CircuitBreaker(),
+      4000
+    );
+    expect(dotRes.source).toBe('template');
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+
+    // First notable ball calls LLM.
+    const fourRes = await generateBallCommentary(
+      { ball: fourBall, runs: 4, wickets: 0, overs: '0.3' },
+      client,
+      new CircuitBreaker(),
+      4000
+    );
+    expect(fourRes.source).toBe('llm');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Another notable ball 5s later is skipped by the 15s cooldown.
+    now += 5_000;
+    const sixRes = await generateBallCommentary(
+      { ball: sixBall, runs: 10, wickets: 0, overs: '0.4' },
+      client,
+      new CircuitBreaker(),
+      4000
+    );
+    expect(sixRes.source).toBe('template');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // After 15s total, commentary may call LLM again.
+    now += 10_000;
+    const nextRes = await generateBallCommentary(
+      { ball: fourBall, runs: 14, wickets: 0, overs: '0.5' },
+      client,
+      new CircuitBreaker(),
+      4000
+    );
+    expect(nextRes.source).toBe('llm');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('pauses ALL LLM calls on 429 until retry-after passes, logs state changes once, and resumes', async () => {
+    let now = Date.parse('2026-12-22T07:00:00.000Z');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('rate limited', {
+          status: 429,
+          headers: {
+            'retry-after': '90',
+            'x-ratelimit-remaining-requests': '0',
+            'x-ratelimit-remaining-tokens': '200'
+          }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: '{"intent":"top_scorer"}' } }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    const client = new OpenAiCompatClient(
+      {
+        llmBaseUrl: 'https://api.groq.com/openai/v1',
+        llmApiKey: 'test-placeholder-key',
+        llmModel: 'openai/gpt-oss-20b'
+      },
+      () => now
+    );
+
+    // Trigger 429 (retry-after: 90s).
+    await expect(
+      client.complete({ messages: [{ role: 'user', content: 'test' }], priority: 'high' })
+    ).rejects.toThrow(/429/);
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0][0])).toContain('llm budget: paused until ');
+    expect(client.getBudgetState().remainingRequests).toBe(0);
+    expect(client.canCall('high')).toBe(false);
+    expect(client.canCall('commentary')).toBe(false);
+
+    // While paused, Ask uses keyword fallback and moderation uses local check with NO fetch call.
+    const askRes = await classifyIntent('who is the top scorer?', client, new CircuitBreaker());
+    expect(askRes.intent).toBe('top_scorer');
+    const modRes = await moderateChatMessage('Great bowling!', client);
+    expect(modRes).toEqual({ allowed: true, reason: 'ok', source: 'local' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Advance 90s -> resumes and logs once.
+    now += 90_000;
+    expect(client.canCall('high')).toBe(true);
+    expect(logSpy).toHaveBeenCalledWith('llm budget: resumed');
+    expect(logSpy).toHaveBeenCalledTimes(1);
+
+    const resumedAsk = await classifyIntent('who is the top scorer?', client, new CircuitBreaker());
+    expect(resumedAsk.intent).toBe('top_scorer');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    // Repeated checks do not emit duplicate resume logs.
+    expect(client.canCall('high')).toBe(true);
+    expect(logSpy).toHaveBeenCalledTimes(1);
   });
 });

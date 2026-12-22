@@ -17,6 +17,7 @@ export interface BallDraft {
   wicket: boolean;
   dismissal: string | null;
   commentary?: string | null;
+  commentarySource?: 'llm' | 'template' | null;
   matchStatusAfter?: MatchStatus;
 }
 
@@ -53,12 +54,16 @@ export function mapBallRow(row: Record<string, unknown>): Ball {
     wicket: Boolean(row.wicket),
     dismissal: row.dismissal ? String(row.dismissal) : null,
     commentary: row.commentary ? String(row.commentary) : null,
+    commentarySource:
+      row.commentary_source === 'llm' || row.commentary_source === 'template'
+        ? row.commentary_source
+        : null,
     createdAt: new Date(String(row.created_at)).toISOString()
   };
 }
 
 const BALL_COLUMNS = `match_id, seq, cycle, innings, over, ball_in_over, legal, batter, bowler,
-  runs_bat, extras, extra_type, total_runs, wicket, dismissal, commentary, created_at`;
+  runs_bat, extras, extra_type, total_runs, wicket, dismissal, commentary, commentary_source, created_at`;
 
 export async function listMatches(pool: Pool): Promise<MatchSummary[]> {
   const result = await pool.query(
@@ -143,8 +148,8 @@ export async function insertNextBall(
       `INSERT INTO balls (
          match_id, seq, cycle, innings, over, ball_in_over, legal,
          batter, bowler, runs_bat, extras, extra_type, total_runs,
-         wicket, dismissal, commentary
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         wicket, dismissal, commentary, commentary_source
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING ${BALL_COLUMNS}`,
       [
         matchId,
@@ -162,7 +167,8 @@ export async function insertNextBall(
         draft.totalRuns,
         draft.wicket,
         draft.dismissal,
-        draft.commentary ?? null
+        draft.commentary ?? null,
+        draft.commentarySource ?? null
       ]
     );
 

@@ -282,6 +282,29 @@ body {
   font-style: italic;
 }
 
+.commentary-badge {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0.05rem 0.38rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-style: normal;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.commentary-badge-llm {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.commentary-badge-template {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
 .match-list {
   list-style: none;
   padding: 0;

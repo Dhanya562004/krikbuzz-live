@@ -81,7 +81,7 @@ export async function submitPrediction(
 
     const ballsRes = await client.query(
       `SELECT match_id, seq, cycle, innings, over, ball_in_over, legal, batter, bowler,
-              runs_bat, extras, extra_type, total_runs, wicket, dismissal, commentary, created_at
+              runs_bat, extras, extra_type, total_runs, wicket, dismissal, commentary, commentary_source, created_at
        FROM balls
        WHERE match_id = $1 AND cycle = $2
        ORDER BY seq ASC`,

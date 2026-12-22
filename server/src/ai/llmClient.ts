@@ -1,5 +1,25 @@
 import { AppConfig } from '../config';
 
+export const COMMENTARY_DAILY_RESERVE = 60;
+export const COMMENTARY_MIN_INTERVAL_MS = 15_000;
+export const MIN_RATE_LIMIT_PAUSE_MS = 60_000;
+
+export type LlmPriority = 'high' | 'commentary';
+
+export interface LlmBudgetState {
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+  pausedUntilMs: number;
+  lastCommentaryCallMs: number;
+}
+
+export class LlmBudgetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LlmBudgetError';
+  }
+}
+
 export interface LlmMessage {
   role: 'system' | 'user';
   content: string;
@@ -11,38 +31,136 @@ export interface LlmCallOptions {
   timeoutMs?: number;
   maxTokens?: number;
   jsonMode?: boolean;
+  priority?: LlmPriority;
 }
 
 export interface LlmClient {
   isConfigured(): boolean;
+  canCall?(priority?: LlmPriority): boolean;
+  getBudgetState?(): LlmBudgetState;
   complete(opts: LlmCallOptions): Promise<string>;
+}
+
+function parseHeaderInt(headers: Headers | undefined, name: string): number | null {
+  const raw = headers?.get(name);
+  if (raw === null || raw === undefined || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.floor(n) : null;
+}
+
+export function parseRetryAfterMs(raw: string | null | undefined, now: number = Date.now()): number {
+  if (!raw || !raw.trim()) return MIN_RATE_LIMIT_PAUSE_MS;
+  const trimmed = raw.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.max(MIN_RATE_LIMIT_PAUSE_MS, Math.ceil(seconds * 1000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(MIN_RATE_LIMIT_PAUSE_MS, dateMs - now);
+  }
+  return MIN_RATE_LIMIT_PAUSE_MS;
 }
 
 /**
  * Tiny OpenAI-compatible chat client driven strictly by env vars:
  * LLM_BASE_URL, LLM_API_KEY, LLM_MODEL.
- * Works with Gemini, Groq, and OpenRouter without code changes.
+ * Tracks provider rate-limit headers in memory so free-tier quota is reserved
+ * for high-priority user requests (Ask, moderation, summary).
  */
 export class OpenAiCompatClient implements LlmClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly nowFn: () => number;
 
-  constructor(config: Pick<AppConfig, 'llmBaseUrl' | 'llmApiKey' | 'llmModel'>) {
+  private remainingRequests: number | null = null;
+  private remainingTokens: number | null = null;
+  private pausedUntilMs = 0;
+  private isPaused = false;
+  private lastCommentaryCallMs = 0;
+
+  constructor(
+    config: Pick<AppConfig, 'llmBaseUrl' | 'llmApiKey' | 'llmModel'>,
+    nowFn: () => number = Date.now
+  ) {
     this.baseUrl = config.llmBaseUrl
       .replace(/\/+$/, '')
       .replace(/\/chat\/completions$/i, '');
     this.apiKey = config.llmApiKey;
     this.model = config.llmModel;
+    this.nowFn = nowFn;
   }
 
   isConfigured(): boolean {
     return Boolean(this.baseUrl && this.apiKey && this.model);
   }
 
+  private syncPauseState(now: number): void {
+    if (this.isPaused && now >= this.pausedUntilMs) {
+      this.isPaused = false;
+      console.log('llm budget: resumed');
+    }
+  }
+
+  private pauseUntil(untilMs: number): void {
+    if (!this.isPaused) {
+      this.isPaused = true;
+      this.pausedUntilMs = untilMs;
+      console.warn(`llm budget: paused until ${new Date(untilMs).toISOString()}`);
+      return;
+    }
+    this.pausedUntilMs = Math.max(this.pausedUntilMs, untilMs);
+  }
+
+  private recordHeaders(headers: Headers | undefined): void {
+    const reqs = parseHeaderInt(headers, 'x-ratelimit-remaining-requests');
+    if (reqs !== null) this.remainingRequests = reqs;
+    const toks = parseHeaderInt(headers, 'x-ratelimit-remaining-tokens');
+    if (toks !== null) this.remainingTokens = toks;
+  }
+
+  getBudgetState(): LlmBudgetState {
+    this.syncPauseState(this.nowFn());
+    return {
+      remainingRequests: this.remainingRequests,
+      remainingTokens: this.remainingTokens,
+      pausedUntilMs: this.pausedUntilMs,
+      lastCommentaryCallMs: this.lastCommentaryCallMs
+    };
+  }
+
+  canCall(priority: LlmPriority = 'high'): boolean {
+    if (!this.isConfigured()) return false;
+    const now = this.nowFn();
+    this.syncPauseState(now);
+    if (this.isPaused) return false;
+
+    if (priority === 'commentary') {
+      if (this.remainingRequests !== null && this.remainingRequests <= COMMENTARY_DAILY_RESERVE) {
+        return false;
+      }
+      if (
+        this.lastCommentaryCallMs > 0 &&
+        now - this.lastCommentaryCallMs < COMMENTARY_MIN_INTERVAL_MS
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   async complete(opts: LlmCallOptions): Promise<string> {
     if (!this.isConfigured()) {
       throw new Error('LLM client is not configured');
+    }
+
+    const priority: LlmPriority = opts.priority ?? 'high';
+    if (!this.canCall(priority)) {
+      throw new LlmBudgetError(`LLM budget skipped (${priority})`);
+    }
+    if (priority === 'commentary') {
+      this.lastCommentaryCallMs = this.nowFn();
     }
 
     const controller = new AbortController();
@@ -70,6 +188,15 @@ export class OpenAiCompatClient implements LlmClient {
         body: JSON.stringify(body),
         signal: controller.signal
       });
+
+      this.recordHeaders(res.headers);
+
+      if (res.status === 429) {
+        const now = this.nowFn();
+        const pauseMs = parseRetryAfterMs(res.headers.get('retry-after'), now);
+        this.pauseUntil(now + pauseMs);
+        throw new LlmBudgetError('LLM rate limited (HTTP 429)');
+      }
 
       if (!res.ok) {
         let detail = '';

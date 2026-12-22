@@ -3,11 +3,25 @@ import { Scoreboard } from '../matches/scoreboard';
 import { MatchSimulator } from '../matches/simulator';
 import { Broadcaster } from '../realtime/broadcaster';
 import { Ball } from '../types';
-import { CircuitBreaker, LlmClient } from './llmClient';
+import { CircuitBreaker, LlmBudgetError, LlmClient } from './llmClient';
 import { checkCommentaryOutput, CommentaryBallContext } from './commentaryCheck';
 
 export { checkCommentaryOutput };
 export type { CommentaryBallContext, CommentaryCheckResult } from './commentaryCheck';
+
+/**
+ * Only notable deliveries qualify for an LLM commentary call to conserve free-tier quota.
+ */
+export function isNotableBall(
+  ball: Pick<Ball, 'wicket' | 'runsBat' | 'legal' | 'ballInOver'>
+): boolean {
+  return (
+    ball.wicket ||
+    ball.runsBat === 6 ||
+    ball.runsBat === 4 ||
+    (ball.legal && ball.ballInOver === 6)
+  );
+}
 
 export interface CommentaryJob {
   ball: Ball;
@@ -68,6 +82,14 @@ export async function generateBallCommentary(
     return { text: template, source: 'template' };
   }
 
+  if (!isNotableBall(job.ball)) {
+    return { text: template, source: 'template' };
+  }
+
+  if (llm.canCall && !llm.canCall('commentary')) {
+    return { text: template, source: 'template' };
+  }
+
   const facts = {
     batter: job.ball.batter,
     bowler: job.ball.bowler,
@@ -88,6 +110,7 @@ export async function generateBallCommentary(
       temperature: 0.2,
       timeoutMs,
       maxTokens: 400,
+      priority: 'commentary',
       messages: [
         {
           role: 'system',
@@ -111,6 +134,9 @@ export async function generateBallCommentary(
     breaker.recordSuccess();
     return { text: cleaned, source: 'llm' };
   } catch (err) {
+    if (err instanceof LlmBudgetError) {
+      return { text: template, source: 'template' };
+    }
     breaker.recordFailure();
     console.warn(
       '[commentary] LLM failed, using template:',
@@ -190,15 +216,15 @@ export class CommentaryQueue {
 
   private async process(job: CommentaryJob): Promise<void> {
     try {
-      const { text } = await generateBallCommentary(
+      const { text, source } = await generateBallCommentary(
         job,
         this.llm,
         this.breaker,
         this.timeoutMs
       );
       await this.pool.query(
-        'UPDATE balls SET commentary = $3 WHERE match_id = $1 AND seq = $2',
-        [job.ball.matchId, job.ball.seq, text]
+        'UPDATE balls SET commentary = $3, commentary_source = $4 WHERE match_id = $1 AND seq = $2',
+        [job.ball.matchId, job.ball.seq, text, source]
       );
       this.broadcaster.publish(
         job.ball.matchId,
@@ -206,7 +232,8 @@ export class CommentaryQueue {
           type: 'commentary',
           matchId: job.ball.matchId,
           seq: job.ball.seq,
-          text
+          text,
+          commentarySource: source
         })
       );
     } catch (err) {

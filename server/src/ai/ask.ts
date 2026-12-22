@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { computeScoreboard } from '../matches/scoreboard';
 import { getBallsForCycle, getMatchById } from '../matches/store';
 import { MatchSummary } from '../types';
-import { CircuitBreaker, LlmClient } from './llmClient';
+import { CircuitBreaker, LlmBudgetError, LlmClient } from './llmClient';
 import { allNumbersGrounded } from './verify';
 
 export const REFUSAL_ANSWER =
@@ -127,7 +127,7 @@ export async function classifyIntent(
     return { intent: 'unsupported' };
   }
 
-  if (!llm || !llm.isConfigured() || breaker.isOpen()) {
+  if (!llm || !llm.isConfigured() || breaker.isOpen() || (llm.canCall && !llm.canCall('high'))) {
     return classifyIntentByKeyword(question);
   }
 
@@ -137,6 +137,7 @@ export async function classifyIntent(
       timeoutMs: 4000,
       maxTokens: 400,
       jsonMode: true,
+      priority: 'high',
       messages: [
         {
           role: 'system',
@@ -148,8 +149,10 @@ export async function classifyIntent(
     const parsed = IntentSchema.parse(JSON.parse(extractJson(raw)));
     breaker.recordSuccess();
     return parsed;
-  } catch {
-    breaker.recordFailure();
+  } catch (err) {
+    if (!(err instanceof LlmBudgetError)) {
+      breaker.recordFailure();
+    }
     return classifyIntentByKeyword(question);
   }
 }
@@ -387,12 +390,18 @@ export async function answerMatchQuestion(
   }
 
   // Optional LLM phrasing strictly over the computed SQL facts, verified for numeric grounding.
-  if (llm && llm.isConfigured() && !breaker.isOpen()) {
+  if (
+    llm &&
+    llm.isConfigured() &&
+    !breaker.isOpen() &&
+    (!llm.canCall || llm.canCall('high'))
+  ) {
     try {
       const phrased = await llm.complete({
         temperature: 0,
         timeoutMs: 4000,
         maxTokens: 400,
+        priority: 'high',
         messages: [
           {
             role: 'system',
@@ -407,8 +416,10 @@ export async function answerMatchQuestion(
         breaker.recordSuccess();
         return { answer: cleaned, intent: classified.intent, grounded: true };
       }
-    } catch {
-      breaker.recordFailure();
+    } catch (err) {
+      if (!(err instanceof LlmBudgetError)) {
+        breaker.recordFailure();
+      }
     }
   }
 

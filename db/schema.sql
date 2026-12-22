@@ -39,9 +39,13 @@ CREATE TABLE IF NOT EXISTS balls (
   wicket BOOLEAN NOT NULL DEFAULT FALSE,
   dismissal TEXT,
   commentary TEXT,
+  commentary_source TEXT CHECK (commentary_source IN ('llm', 'template')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (match_id, seq)
 );
+
+-- Idempotent column addition for existing databases created before commentary_source existed.
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_source TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_balls_match_cycle_seq
   ON balls (match_id, cycle, seq);

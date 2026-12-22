@@ -38,6 +38,7 @@ export interface Ball {
   wicket: boolean;
   dismissal: string | null;
   commentary: string | null;
+  commentarySource?: 'llm' | 'template' | null;
   createdAt: string;
 }
 

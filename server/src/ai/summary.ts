@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { computeScoreboard } from '../matches/scoreboard';
 import { Ball, MatchSummary } from '../types';
-import { CircuitBreaker, LlmClient } from './llmClient';
+import { CircuitBreaker, LlmBudgetError, LlmClient } from './llmClient';
 import { allNumbersGrounded } from './verify';
 
 export interface InningsSummaryStats {
@@ -137,7 +137,13 @@ export async function buildInningsSummary(
   const stats = computeInningsSummaryStats(cycleBalls, match, requestedInnings);
   const template = buildTemplateHighlights(stats);
 
-  if (!llm || !llm.isConfigured() || breaker.isOpen() || cycleBalls.length === 0) {
+  if (
+    !llm ||
+    !llm.isConfigured() ||
+    breaker.isOpen() ||
+    cycleBalls.length === 0 ||
+    (llm.canCall && !llm.canCall('high'))
+  ) {
     return {
       matchId: match.id,
       cycle: match.currentCycle,
@@ -154,6 +160,7 @@ export async function buildInningsSummary(
       timeoutMs: 4000,
       maxTokens: 600,
       jsonMode: true,
+      priority: 'high',
       messages: [
         {
           role: 'system',
@@ -189,8 +196,10 @@ export async function buildInningsSummary(
       stats,
       source: 'llm'
     };
-  } catch {
-    breaker.recordFailure();
+  } catch (err) {
+    if (!(err instanceof LlmBudgetError)) {
+      breaker.recordFailure();
+    }
     return {
       matchId: match.id,
       cycle: match.currentCycle,

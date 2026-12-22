@@ -129,9 +129,12 @@ describe('commentary generation and circuit breaker', () => {
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const badLlm: LlmClient = { isConfigured: () => true, complete: async () => hallucinated };
+      // Use a notable ball (last ball of over) so generateBallCommentary invokes the LLM.
+      const notableBall: Ball = { ...dotBall, ballInOver: 6 };
+      const notableHallucination = hallucinated.replace('8.1', '8.6');
+      const badLlm: LlmClient = { isConfigured: () => true, complete: async () => notableHallucination };
       const res = await generateBallCommentary(
-        { ball: dotBall, runs: 60, wickets: 1, overs: '8.1' },
+        { ball: notableBall, runs: 60, wickets: 1, overs: '8.6' },
         badLlm,
         new CircuitBreaker(),
         4000

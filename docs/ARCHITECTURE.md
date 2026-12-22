@@ -36,7 +36,7 @@ flowchart LR
 4. **Gapless WebSocket replay:** New sockets register in `buffering` mode *before* querying Postgres replay, send `seq > since` ascending, synchronously flush buffered live events with `seq > lastSentSeq`, and then switch to `live`.
 5. **Serialize once:** Every live ball message is `JSON.stringify`-ed once and sent verbatim to every socket in the match room.
 6. **Transactional predictions:** Prediction inserts lock the same match row as `insertNextBall`, verify the next open over server-side, and rely on `UNIQUE(match_id, user_id, cycle, innings, over)` to eliminate race duplicates. Over scoring inserts into `over_results` with `ON CONFLICT DO NOTHING` so retries never double-score.
-7. **Grounded AI:** Neither commentary, Ask-the-Match, nor innings summary trusts raw LLM output directly. Whitelisted SQL produces facts; every number in LLM output is verified against source facts; failures/timeouts fall back to deterministic templates.
+7. **Grounded & budget-aware AI:** Neither commentary, Ask-the-Match, nor innings summary trusts raw LLM output directly. Whitelisted SQL produces facts; every number (and commentary event/player/number word) in LLM output is verified against source facts; failures/timeouts fall back to deterministic templates. Because of Groq free-tier limits (10 req/min, 100 req/day on `openai/gpt-oss-20b`), commentary is **hybrid** (`commentarySource`: `"llm"` or `"template"`): only notable balls (wicket, 6, 4, last legal ball of an over) at most once per 15s and only when remaining daily requests `> 60` call the LLM. Ask, moderation, and innings summary always take priority.
 
 ## Backend Modules (`server/src/`)
 
@@ -64,7 +64,7 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 |-------|-------------|-----------------------|
 | `users` | `id`, `email`, `name`, `password_hash`, `role`, `created_at` | `email UNIQUE`, `CHECK (role IN ('fan','admin'))` |
 | `matches` | `id`, `name`, `status`, `team_a`, `team_b`, `overs_limit`, `current_cycle`, `created_at`, `updated_at` | `CHECK (status IN ('upcoming','live','innings_break','completed'))` |
-| `balls` | `id`, `match_id`, `seq`, `cycle`, `innings`, `over`, `ball_in_over`, `legal`, `batter`, `bowler`, `runs_bat`, `extras`, `extra_type`, `total_runs`, `wicket`, `dismissal`, `commentary`, `created_at` | `UNIQUE(match_id, seq)`, index `(match_id, cycle, seq)` |
+| `balls` | `id`, `match_id`, `seq`, `cycle`, `innings`, `over`, `ball_in_over`, `legal`, `batter`, `bowler`, `runs_bat`, `extras`, `extra_type`, `total_runs`, `wicket`, `dismissal`, `commentary`, `commentary_source`, `created_at` | `UNIQUE(match_id, seq)`, index `(match_id, cycle, seq)` |
 | `predictions` | `id`, `match_id`, `user_id`, `cycle`, `innings`, `over`, `bucket`, `points`, `scored`, `created_at` | `UNIQUE(match_id, user_id, cycle, innings, over)`, index `(match_id, user_id)` |
 | `over_results` | `match_id`, `cycle`, `innings`, `over`, `runs`, `bucket`, `scored_at` | `PRIMARY KEY (match_id, cycle, innings, over)` (idempotent scoring) |
 | `chat_messages` | `id`, `match_id`, `user_id`, `user_name`, `text`, `created_at` | index `(match_id, created_at DESC)` |
@@ -75,6 +75,7 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 - **Computed scoreboard vs. materialized table:** Recomputing `computeScoreboard(balls)` avoids score drift and is easy to unit test, at the cost of reading a cycle's deliveries (~240 rows for T20).
 - **Two-bucket chat rate limit:** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API.
 - **Ball retention (latest 4 cycles):** A periodic job (`server/src/matches/retention.ts`) runs every 10 minutes and deletes `balls` older than the most recent 4 cycles while never deleting the current cycle, `predictions`, or `over_results`. This bounds replay size (~1,000 rows max) for fast `since=0` catch-ups and keeps `MAX(seq)` monotonic; clients reconnecting with a `since` older than the oldest kept ball replay cleanly from the oldest kept ball without duplicates. Trade-off: ball-by-ball history older than 4 cycles is no longer retrievable.
+- **Hybrid commentary & daily quota reserve:** Calling an LLM on every 3-second delivery (~20 req/min) exhausts Groq's free-tier allowance (10 req/min, 100 req/day) in minutes. Gating commentary to notable deliveries, 1 call/15s, and remaining daily quota `> 60` keeps Ask, chat moderation, and innings summary responsive. On HTTP `429`, all LLM calls pause until `retry-after` (min 60s) and fall back cleanly with zero failed retry storms. Trade-off: non-notable deliveries and low-quota periods display template commentary (clearly labelled `Template` vs `AI` in the UI).
 - **Plain SQL (`pg`) vs. ORM:** Zero abstraction magic and easy to explain in a walkthrough, with more manual row-mapping code.
 
 ## What Breaks First at 100,000 Fans
