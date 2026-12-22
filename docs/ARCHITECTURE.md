@@ -54,7 +54,7 @@ flowchart LR
 
 ## File-Size Note
 
-Most source files are well under 300 lines. Three files exceed 320 lines slightly due to inline SQL/intent cases, crease state logic, and chunked WS replay/caching: `server/src/ai/ask.ts` (416 lines), `server/src/realtime/wsHub.ts` (344 lines), and `server/src/matches/simulator.ts` (341 lines).
+Most source files are well under 300 lines. Three files exceed 320 lines due to inline SQL/intent cases, chunked WS replay/caching/compact framing, and incremental simulator state caching: `server/src/matches/simulator.ts` (450 lines), `server/src/ai/ask.ts` (427 lines), and `server/src/realtime/wsHub.ts` (370 lines).
 
 ## Data Model (PostgreSQL — `db/schema.sql`)
 
@@ -72,11 +72,21 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 ## Trade-offs
 
 - **Single deployable service vs. split frontend/backend:** Serving `client/dist`, `/api/*`, and `/ws` from one Express process eliminates CORS bugs and halves deployment complexity, at the cost of coupling static asset delivery to the Node process (fix at scale: put a CDN in front of `client/dist`).
-- **Computed scoreboard vs. materialized table:** Recomputing `computeScoreboard(balls)` avoids score drift and is easy to unit test, at the cost of reading a cycle's deliveries (~240 rows for T20).
-- **Two-bucket chat rate limit:** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API.
+- **Computed scoreboard + incremental cache:** `computeScoreboard(balls)` remains the pure source of truth (no mutable scoreboard DB table). To cut CPU and DB load on Render Free (0.1 vCPU), `MatchSimulator` caches the active cycle's scoreboard and crease state and updates them in O(1) via `applyBallToScoreboard()` (verified **3/3** live parity at `seq 4996, 5000, 5005` on `2026-12-22`), invalidating on `reset()`, leadership acquisition, DB errors, or an external `current_cycle` change (`checkCurrentCycle: true` inside the existing `FOR UPDATE` lock).
+- **Compact WebSocket scoreboard frames:** WS `scoreboard` messages omit `innings1`, `innings2`, and `recentBalls` (`4,997 B` → `331–333 B`, **93.3% smaller**), and `perMessageDeflate` is pinned to `false`. HTTP `GET /api/matches/:id/scoreboard` continues returning the full payload.
+- **Two-bucket chat rate limit:** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API. (Live-verified `2026-12-22`: `422`, then `[201, 201, 201, 201, 201, 429]`.)
 - **Ball retention (latest 4 cycles):** A periodic job (`server/src/matches/retention.ts`) runs every 10 minutes and deletes `balls` older than the most recent 4 cycles while never deleting the current cycle, `predictions`, or `over_results`. This bounds replay size (~1,000 rows max) for fast `since=0` catch-ups and keeps `MAX(seq)` monotonic; clients reconnecting with a `since` older than the oldest kept ball replay cleanly from the oldest kept ball without duplicates. Trade-off: ball-by-ball history older than 4 cycles is no longer retrievable.
-- **Hybrid commentary & daily quota reserve:** Calling an LLM on every 3-second delivery (~20 req/min) exhausts Groq's free-tier allowance (10 req/min, 100 req/day) in minutes. Gating commentary to notable deliveries, 1 call/15s, and remaining daily quota `> 60` keeps Ask, chat moderation, and innings summary responsive. On HTTP `429`, all LLM calls pause until `retry-after` (min 60s) and fall back cleanly with zero failed retry storms. Trade-off: non-notable deliveries and low-quota periods display template commentary (clearly labelled `Template` vs `AI` in the UI).
+- **Hybrid commentary & daily quota reserve:** Calling an LLM on every 3-second delivery (~20 req/min) exhausts Groq's free-tier allowance (10 req/min, 100 req/day on `openai/gpt-oss-20b`) in minutes. Gating commentary to notable deliveries, 1 call/15s, and remaining daily quota `> 60` keeps Ask, chat moderation, and innings summary responsive. Ask and the innings summary used the LLM live (summary `source: "llm"` on `2026-12-22`). On HTTP `429`, all LLM calls pause until `retry-after` (min 60s). Trade-off: every ball gets a grounded template line; LLM wording for notable balls is budget-limited and was only observed live on `2026-12-22` (`seq 3992` accurate; `seq 3989` hallucinated before the `df4a1f3` validator fix). A 15-minute live watch on `2026-12-22` found `0` of `302` commentary lines from the LLM (all `88` notable balls were template) because of a stale budget cache. The 20-minute TTL fix is **deployed (`7079cee`), not re-watched**.
 - **Plain SQL (`pg`) vs. ORM:** Zero abstraction magic and easy to explain in a walkthrough, with more manual row-mapping code.
+
+## Verified Feature Status Snapshot (2026-12-22)
+
+Numbering matches the problem spec (`M1` auth, `M2` live feed and scoreboard, `M3` realtime, `M4` predictions, `M5` chat and moderation, `M6` AI, `M7` product quality).
+
+- **Done (verified locally + live):** M2 (live feed, match array, restart resume, scoreboard parity **3/3**), M3 (realtime WS hub, hard-drop reconnect replay, 3 post-optimization 50-client load runs with `max` 678/751/21 ms on 0.1 vCPU Render Free), M4 (predictions + duplicate `409` + leaderboard).
+- **Partial (honest gaps):** M1 (live admin `POST /simulate 200` not run), M5 (two-bucket chat `422` + `5×201` + `429` passed, **but** non-blocklisted abuse test returned `201` live on `2026-12-22`), M6 (Ask and innings summary used LLM live — summary `source: "llm"` on `2026-12-22`; commentary is partial: every ball gets a grounded template line, LLM wording for notable balls is budget-limited and was only observed live on `2026-12-22` [`seq 3992` accurate], and a 15-minute live watch on `2026-12-22` found `0` of `302` lines from the LLM [all `88` notable balls template] because of a stale budget cache; 20-minute TTL fix deployed in `7079cee`, not re-watched), G1 (Redis mock-tested only — not tested with 2 live instances), G2 (`GET /summary` on demand only — not auto-generated/pushed when an innings ends), Bonus (offline PWA DevTools check & wicket notifications not verified in a real browser).
+- **Not verified:** M7 (product quality: mobile 360px, loading/empty/error states, keyboard, screen reader — awaiting manual browser pass).
+- Full table and proofs live in [`README.md`](../README.md).
 
 ## What Breaks First at 100,000 Fans
 
