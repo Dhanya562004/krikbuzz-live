@@ -3,11 +3,13 @@ import { AppConfig } from '../config';
 export const COMMENTARY_DAILY_RESERVE = 60;
 export const COMMENTARY_MIN_INTERVAL_MS = 15_000;
 export const MIN_RATE_LIMIT_PAUSE_MS = 60_000;
+export const REMAINING_REQUESTS_TTL_MS = 20 * 60 * 1000;
 
 export type LlmPriority = 'high' | 'commentary';
 
 export interface LlmBudgetState {
   remainingRequests: number | null;
+  remainingRequestsAtMs: number;
   remainingTokens: number | null;
   pausedUntilMs: number;
   lastCommentaryCallMs: number;
@@ -75,9 +77,11 @@ export class OpenAiCompatClient implements LlmClient {
   private readonly nowFn: () => number;
 
   private remainingRequests: number | null = null;
+  private remainingRequestsAtMs = 0;
   private remainingTokens: number | null = null;
   private pausedUntilMs = 0;
   private isPaused = false;
+  private commentaryReservePaused = false;
   private lastCommentaryCallMs = 0;
 
   constructor(
@@ -101,6 +105,33 @@ export class OpenAiCompatClient implements LlmClient {
       this.isPaused = false;
       console.log('llm budget: resumed');
     }
+    // Treat cached remainingRequests as unknown once older than 20 minutes so one call can refresh it.
+    if (
+      this.remainingRequests !== null &&
+      this.remainingRequestsAtMs > 0 &&
+      now - this.remainingRequestsAtMs >= REMAINING_REQUESTS_TTL_MS
+    ) {
+      this.remainingRequests = null;
+      this.remainingRequestsAtMs = 0;
+      if (this.commentaryReservePaused) {
+        this.commentaryReservePaused = false;
+        console.log('llm budget: commentary resumed');
+      }
+    }
+  }
+
+  private syncCommentaryReserve(remaining: number): void {
+    if (remaining <= COMMENTARY_DAILY_RESERVE) {
+      if (!this.commentaryReservePaused) {
+        this.commentaryReservePaused = true;
+        console.warn(
+          `llm budget: commentary paused, remaining ${remaining} <= ${COMMENTARY_DAILY_RESERVE}`
+        );
+      }
+    } else if (this.commentaryReservePaused) {
+      this.commentaryReservePaused = false;
+      console.log('llm budget: commentary resumed');
+    }
   }
 
   private pauseUntil(untilMs: number): void {
@@ -113,9 +144,13 @@ export class OpenAiCompatClient implements LlmClient {
     this.pausedUntilMs = Math.max(this.pausedUntilMs, untilMs);
   }
 
-  private recordHeaders(headers: Headers | undefined): void {
+  private recordHeaders(headers: Headers | undefined, now: number): void {
     const reqs = parseHeaderInt(headers, 'x-ratelimit-remaining-requests');
-    if (reqs !== null) this.remainingRequests = reqs;
+    if (reqs !== null) {
+      this.remainingRequests = reqs;
+      this.remainingRequestsAtMs = now;
+      this.syncCommentaryReserve(reqs);
+    }
     const toks = parseHeaderInt(headers, 'x-ratelimit-remaining-tokens');
     if (toks !== null) this.remainingTokens = toks;
   }
@@ -124,6 +159,7 @@ export class OpenAiCompatClient implements LlmClient {
     this.syncPauseState(this.nowFn());
     return {
       remainingRequests: this.remainingRequests,
+      remainingRequestsAtMs: this.remainingRequestsAtMs,
       remainingTokens: this.remainingTokens,
       pausedUntilMs: this.pausedUntilMs,
       lastCommentaryCallMs: this.lastCommentaryCallMs
@@ -189,7 +225,7 @@ export class OpenAiCompatClient implements LlmClient {
         signal: controller.signal
       });
 
-      this.recordHeaders(res.headers);
+      this.recordHeaders(res.headers, this.nowFn());
 
       if (res.status === 429) {
         const now = this.nowFn();

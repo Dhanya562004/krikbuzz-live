@@ -4,7 +4,8 @@ import {
   COMMENTARY_MIN_INTERVAL_MS,
   MIN_RATE_LIMIT_PAUSE_MS,
   OpenAiCompatClient,
-  parseRetryAfterMs
+  parseRetryAfterMs,
+  REMAINING_REQUESTS_TTL_MS
 } from '../../src/ai/llmClient';
 import {
   generateBallCommentary,
@@ -386,8 +387,10 @@ describe('LLM budget tracking, reserve, notable-only, and 429 pause/resume', () 
       client.complete({ messages: [{ role: 'user', content: 'test' }], priority: 'high' })
     ).rejects.toThrow(/429/);
 
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(String(warnSpy.mock.calls[0][0])).toContain('llm budget: paused until ');
+    const warns = warnSpy.mock.calls.map((c) => String(c[0]));
+    expect(warns).toContain('llm budget: commentary paused, remaining 0 <= 60');
+    expect(warns.some((line) => line.startsWith('llm budget: paused until '))).toBe(true);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
     expect(client.getBudgetState().remainingRequests).toBe(0);
     expect(client.canCall('high')).toBe(false);
     expect(client.canCall('commentary')).toBe(false);
@@ -411,5 +414,98 @@ describe('LLM budget tracking, reserve, notable-only, and 429 pause/resume', () 
     // Repeated checks do not emit duplicate resume logs.
     expect(client.canCall('high')).toBe(true);
     expect(logSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires stale remainingRequests after 20m, logs reserve pause/resume once, and does not advance 15s gap when skipped', async () => {
+    let now = Date.parse('2026-12-22T07:00:00.000Z');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: 'FOUR! Aarav Nair drives Chirag Bansal for 4.' } }]
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-ratelimit-remaining-requests': '60'
+            }
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: 'FOUR! Aarav Nair drives Chirag Bansal for 4.' } }]
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-ratelimit-remaining-requests': '100'
+            }
+          }
+        )
+      );
+
+    const client = new OpenAiCompatClient(
+      {
+        llmBaseUrl: 'https://api.groq.com/openai/v1',
+        llmApiKey: 'test-placeholder-key',
+        llmModel: 'openai/gpt-oss-20b'
+      },
+      () => now
+    );
+
+    const fourBall: Ball = { ...baseBall, runsBat: 4, totalRuns: 4 };
+    const job = { ball: fourBall, runs: 4, wickets: 0, overs: '0.1' };
+
+    // 1. First call records remaining=60 at t=0 and logs commentary paused once.
+    const first = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(first.source).toBe('llm');
+    expect(client.getBudgetState().remainingRequests).toBe(60);
+    expect(client.getBudgetState().remainingRequestsAtMs).toBe(now);
+    const firstCallAt = client.getBudgetState().lastCommentaryCallMs;
+    expect(warnSpy).toHaveBeenCalledWith('llm budget: commentary paused, remaining 60 <= 60');
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    // 2. While fresh (19m 59s later), reserve is still respected and 15s gap timestamp does NOT advance.
+    now += REMAINING_REQUESTS_TTL_MS - 1000;
+    expect(client.canCall('commentary')).toBe(false);
+    const skipped = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(skipped.source).toBe('template');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(client.getBudgetState().lastCommentaryCallMs).toBe(firstCallAt);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    // 3. At exactly 20m, cached value expires -> unknown, logs resumed once, allows one refresh call.
+    now += 1000;
+    expect(client.canCall('commentary')).toBe(true);
+    expect(client.getBudgetState().remainingRequests).toBeNull();
+    expect(logSpy).toHaveBeenCalledWith('llm budget: commentary resumed');
+    expect(logSpy).toHaveBeenCalledTimes(1);
+
+    const refreshed = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(refreshed.source).toBe('llm');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(client.getBudgetState().remainingRequests).toBe(100);
+    expect(client.getBudgetState().remainingRequestsAtMs).toBe(now);
+    expect(client.getBudgetState().lastCommentaryCallMs).toBe(now);
+
+    // 4. Immediately after the refresh call, a skipped call inside the 15s gap does NOT move lastCommentaryCallMs.
+    const refreshedCallAt = now;
+    now += 5_000;
+    const skippedByGap = await generateBallCommentary(job, client, new CircuitBreaker(), 4000);
+    expect(skippedByGap.source).toBe('template');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(client.getBudgetState().lastCommentaryCallMs).toBe(refreshedCallAt);
+
+    // 5. After the remaining 10s (15s since refreshedCallAt), commentary is allowed again.
+    now += 10_000;
+    expect(client.canCall('commentary')).toBe(true);
   });
 });
