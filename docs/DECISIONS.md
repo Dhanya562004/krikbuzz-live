@@ -91,3 +91,8 @@ Each entry records an ambiguity in the spec, the option picked, why, and the alt
 - **Decision:** Track `x-ratelimit-remaining-requests` (daily quota), `x-ratelimit-remaining-tokens`, and `429 retry-after` headers in memory inside `OpenAiCompatClient`. Reserve the final 60 daily requests for high-priority interactive paths (`Ask`, chat moderation, innings summary). Ball commentary uses the LLM only when remaining daily requests `> 60`, the ball is notable (wicket, six, four, or 6th legal ball of an over), and at least 15 seconds have passed since the previous commentary LLM call; otherwise it immediately uses the deterministic template without calling the provider. On HTTP `429`, pause **all** LLM calls until `retry-after` (at least 60s) and log state transitions once. Persist and broadcast `commentarySource` (`"llm"` or `"template"`).
 - **Why:** The Groq free tier for `openai/gpt-oss-20b` allows 10 req/min and 100 req/day. Unthrottled per-ball commentary (20 balls/min) drains the daily allowance in minutes, starving Ask, moderation, and summary.
 - **Alternative:** Calling the LLM on every delivery and accepting 429 failures (wastes quota and triggers unnecessary fallback warnings).
+
+## 19. `GET /api/matches` returns a top-level array
+- **Decision:** Change `GET /api/matches` to return `200 [{ id, name, status, ... }]` instead of `200 { matches: [...] }`. Keep `GET /api/health` (`{"status":"ok"}`), `GET /api/matches/:id/balls` (`{"balls":[...]}`), `POST /api/matches/:id/ask` (`{"answer":"..."}`), and `POST /api/auth/*` (`{"token","user"}`) unchanged.
+- **Why:** Explicit requirement override so match-list consumers receive an array directly.
+- **Alternative:** Keeping `{ matches: [...] }` wrapper from the initial Master Build Prompt.
