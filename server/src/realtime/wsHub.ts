@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { MatchSimulator } from '../matches/simulator';
 import { Scoreboard } from '../matches/scoreboard';
 import { getBallsSince, getMatchById } from '../matches/store';
+import { recordBallFanoutFinished } from '../metrics';
 import { Ball } from '../types';
 import { Broadcaster } from './broadcaster';
 
@@ -229,6 +230,9 @@ export class MatchWsHub {
         }
         safeSend(client.ws, payload);
       }
+    }
+    if (seq !== undefined) {
+      recordBallFanoutFinished(seq);
     }
   }
 

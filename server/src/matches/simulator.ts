@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { markBallCommitted } from '../metrics';
 import { AlwaysLeaderLock, SimulatorLock } from '../redis/simLock';
 import { Ball, ExtraType, MatchSummary } from '../types';
 import { computeScoreboard, isInningsComplete, Scoreboard } from './scoreboard';
@@ -316,6 +317,7 @@ export class MatchSimulator {
 
     // 1. Persist to PostgreSQL FIRST.
     const savedBall = await insertNextBall(this.pool, this.matchId, draft);
+    markBallCommitted(savedBall.seq);
     const updatedScoreboard = computeScoreboard([...cycleBalls, savedBall], {
       teamA: match.teamA,
       teamB: match.teamB,
