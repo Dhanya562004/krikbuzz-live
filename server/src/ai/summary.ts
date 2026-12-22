@@ -42,7 +42,12 @@ export function computeInningsSummaryStats(
     oversLimit: match.oversLimit,
     cycle: match.currentCycle
   });
-  const innings: 1 | 2 = requestedInnings ?? sb.innings;
+  const hasInn2Balls = cycleBalls.some(
+    (b) => b.cycle === match.currentCycle && b.innings === 2
+  );
+  // During innings_break (innings 2 has 0 balls), default summary to completed innings 1.
+  const defaultInnings: 1 | 2 = hasInn2Balls ? 2 : 1;
+  const innings: 1 | 2 = requestedInnings ?? defaultInnings;
   const innScore = innings === 2 && sb.innings2 ? sb.innings2 : sb.innings1;
   const innBalls = cycleBalls.filter((b) => b.cycle === match.currentCycle && b.innings === innings);
 

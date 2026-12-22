@@ -43,6 +43,19 @@ function buildWsUrl(matchId: string, sinceSeq: number): string {
 }
 
 /**
+ * Only accept a scoreboard snapshot if it is at least as new as what we already display.
+ * Prevents stale HTTP / localStorage snapshots from overwriting newer live WS updates.
+ */
+export function shouldAcceptScoreboard(
+  current: Scoreboard | null,
+  next: Scoreboard
+): boolean {
+  if (!current) return true;
+  if (next.cycle !== current.cycle) return next.cycle > current.cycle;
+  return next.lastSeq >= current.lastSeq;
+}
+
+/**
  * Merge incoming balls into the existing map, dedupe by seq, and return ascending by seq.
  */
 export function mergeBallsSorted(existing: Ball[], incoming: Ball[]): Ball[] {
@@ -89,6 +102,17 @@ export function useMatchSocket(
     setAttemptSeed((n) => n + 1);
   }, []);
 
+  const applyScoreboard = useCallback(
+    (nextSb: Scoreboard) => {
+      setScoreboard((prev) => {
+        if (!shouldAcceptScoreboard(prev, nextSb)) return prev;
+        writeStoredScoreboard(matchId, nextSb);
+        return nextSb;
+      });
+    },
+    [matchId]
+  );
+
   // Load initial snapshot (scoreboard + existing balls) cleanly for fast first paint.
   useEffect(() => {
     let cancelled = false;
@@ -103,8 +127,7 @@ export function useMatchSocket(
           apiFetch<{ balls: Ball[] }>(`/api/matches/${encodeURIComponent(matchId)}/balls?since=0`)
         ]);
         if (cancelled) return;
-        setScoreboard(sbData.scoreboard);
-        writeStoredScoreboard(matchId, sbData.scoreboard);
+        applyScoreboard(sbData.scoreboard);
         const sorted = mergeBallsSorted([], ballsData.balls);
         setBalls(sorted);
         const maxSeq = sorted.length > 0 ? sorted[sorted.length - 1].seq : 0;
@@ -122,7 +145,7 @@ export function useMatchSocket(
     return () => {
       cancelled = true;
     };
-  }, [matchId, attemptSeed]);
+  }, [matchId, attemptSeed, applyScoreboard]);
 
   // Connect WebSocket with exponential backoff + jitter and since=lastSeq replay.
   useEffect(() => {
@@ -156,6 +179,16 @@ export function useMatchSocket(
         if (closedByCleanup) return;
         backoffAttempt = 0;
         setStatus('live');
+        // Re-sync scoreboard on reconnect because WS replay only sends missed ball messages.
+        void apiFetch<{ scoreboard: Scoreboard }>(
+          `/api/matches/${encodeURIComponent(matchId)}/scoreboard`
+        )
+          .then((sbData) => {
+            if (!closedByCleanup) applyScoreboard(sbData.scoreboard);
+          })
+          .catch(() => {
+            // Non-fatal: live WS scoreboard updates will still arrive on next ball.
+          });
       };
 
       ws.onmessage = (event) => {
@@ -178,9 +211,7 @@ export function useMatchSocket(
         }
 
         if (msg.type === 'scoreboard' && msg.scoreboard) {
-          const nextSb = msg.scoreboard as Scoreboard;
-          setScoreboard(nextSb);
-          writeStoredScoreboard(matchId, nextSb);
+          applyScoreboard(msg.scoreboard as Scoreboard);
           return;
         }
 
@@ -221,7 +252,7 @@ export function useMatchSocket(
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [matchId, attemptSeed, updateBallCommentary]);
+  }, [matchId, attemptSeed, updateBallCommentary, applyScoreboard]);
 
   return {
     balls,

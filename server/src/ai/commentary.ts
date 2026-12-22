@@ -155,11 +155,14 @@ export class CommentaryQueue {
     if (this.queue.length >= this.maxQueueSize) {
       this.queue.shift(); // Skip the oldest job when backed up.
     }
+    // Always read the score for the ball's own innings (prevents 0/0 on last ball of innings 1).
+    const innScore =
+      ball.innings === 2 && scoreboard.innings2 ? scoreboard.innings2 : scoreboard.innings1;
     this.queue.push({
       ball,
-      runs: scoreboard.runs,
-      wickets: scoreboard.wickets,
-      overs: scoreboard.overs
+      runs: innScore.runs,
+      wickets: innScore.wickets,
+      overs: innScore.overs
     });
     this.pump();
   }

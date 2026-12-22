@@ -43,7 +43,12 @@ function MatchCentre({
     handleCustomMessage
   );
 
-  const latestBall = balls.length > 0 ? balls[balls.length - 1] : null;
+  const currentCycleBalls = scoreboard
+    ? balls.filter((b) => b.cycle === scoreboard.cycle)
+    : balls;
+  const latestBall = currentCycleBalls.length > 0 ? currentCycleBalls[currentCycleBalls.length - 1] : null;
+  const summaryInnings: 1 | 2 | undefined =
+    scoreboard?.status === 'innings_break' ? 1 : scoreboard?.innings;
 
   return (
     <div className="stack">
@@ -89,7 +94,7 @@ function MatchCentre({
 
       <AskMatchPanel matchId={match.id} />
 
-      <SummaryPanel matchId={match.id} innings={scoreboard?.innings} />
+      <SummaryPanel matchId={match.id} innings={summaryInnings} />
 
       <ChatPanel
         matchId={match.id}
@@ -97,7 +102,7 @@ function MatchCentre({
         onRequireAuth={onRequireAuth}
       />
 
-      <BallFeed balls={balls} />
+      <BallFeed balls={currentCycleBalls} />
     </div>
   );
 }
