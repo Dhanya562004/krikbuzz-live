@@ -303,15 +303,15 @@ export class MatchWsHub {
         return;
       }
 
-      // Yield every 50 replayed balls so large catch-ups (e.g. since=0 at 1500+ balls)
-      // do not block the event loop for live fans. Socket remains in "buffering" mode.
+      // Yield every 200 replayed balls so large catch-ups stay fast without blocking
+      // the event loop for live fans. Socket remains in "buffering" mode throughout.
       for (let i = 0; i < missedBalls.length; i++) {
         const ball = missedBalls[i];
         if (ball.seq > client.lastSentSeq) {
           safeSend(ws, JSON.stringify({ type: 'ball', ...ball }));
           client.lastSentSeq = ball.seq;
         }
-        if ((i + 1) % 50 === 0 && i + 1 < missedBalls.length) {
+        if ((i + 1) % 200 === 0 && i + 1 < missedBalls.length) {
           await new Promise<void>((resolve) => setImmediate(resolve));
           if (ws.readyState !== WebSocket.OPEN) {
             this.unregisterClient(client);
