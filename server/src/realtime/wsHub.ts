@@ -28,6 +28,27 @@ export interface WsHubOptions {
   loadReplay?: (pool: Pool, matchId: string, sinceSeq: number) => Promise<Ball[]>;
 }
 
+export function compactScoreboardForWs(sb: Scoreboard) {
+  return {
+    cycle: sb.cycle,
+    status: sb.status,
+    innings: sb.innings,
+    runs: sb.runs,
+    wickets: sb.wickets,
+    legalBalls: sb.legalBalls,
+    overs: sb.overs,
+    runRate: sb.runRate,
+    extras: sb.extras,
+    target: sb.target,
+    runsNeeded: sb.runsNeeded,
+    currentBatter: sb.currentBatter,
+    currentBowler: sb.currentBowler,
+    nextOver: sb.nextOver,
+    resultText: sb.resultText,
+    lastSeq: sb.lastSeq
+  };
+}
+
 /**
  * Serialize a ball ONCE and broadcast the exact same string to every subscriber.
  */
@@ -58,7 +79,7 @@ export function wireSimulatorToBroadcaster(
       JSON.stringify({
         type: 'scoreboard',
         matchId: ball.matchId,
-        scoreboard
+        scoreboard: compactScoreboardForWs(scoreboard)
       })
     );
   });
@@ -123,7 +144,8 @@ export class MatchWsHub {
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
-      maxPayload: opts.maxPayloadBytes ?? 16 * 1024
+      maxPayload: opts.maxPayloadBytes ?? 16 * 1024,
+      perMessageDeflate: false
     });
 
     this.wss.on('connection', (ws, req) => {
