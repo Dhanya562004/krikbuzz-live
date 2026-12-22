@@ -11,7 +11,7 @@ A real-time cricket match centre built for a solo 5-day hackathon round.
 - **Live URL:** https://krikbuzz-live-hhv8.onrender.com
 - **Test logins:**
   - **Fan account:** Sign up directly on the site (or `POST /api/auth/signup` with `{ email, password, name }`). Signups always receive role `"fan"`.
-  - **Admin account:** Configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables (default local dev email in `.env.example` is `admin@krikbuzz.live`; production uses a custom `ADMIN_PASSWORD` — do not commit real production credentials).
+  - **Admin account:** Configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables. Default local dev email in `.env.example` is `admin@krikbuzz.live`. **The production admin password is set on the server** (Render Environment Variables) and is never committed to git.
 
 ## Run Locally in 3 Commands
 
@@ -64,34 +64,35 @@ flowchart LR
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram, data model, and scaling trade-offs (including what breaks first at 100,000 fans).
 
-## Feature Status (Honest)
+## Feature Status (Truth-Checked)
 
-| ID | Feature | Status | Notes |
-|----|---------|--------|-------|
-| M1 | Auth (JWT signup/login, roles, admin seed, auth rate limit) | **done** | Tested locally + live (`201`, `409`, `401` same msg, `200`, role escalation blocked). Live admin `POST /simulate` `200` not run without custom prod password |
-| M2 | Match list, ball simulator (3s T20, cycles, restart resume) | **done** | Verified locally (restart resume) and live on Render (`cycle 1 -> 2`, `seq` monotonic through `265+`) |
-| M3 | Pure `computeScoreboard` (wides, no-balls, wickets, `12.3`, RR w/ 0-ball guard) | **done** | Unit tests pass; live scoreboard returns accurate runs, wickets, overs, RR |
-| M4 | Realtime WS hub (buffer-then-flush replay, single stringify, reconnect) | **done** | Live 50-client `loadtest.ts` passed (`p50 2ms, p95 72ms, max 156ms`, 0 missed, 0 dupes); live `reconnect-test.ts` passed (`248` contiguous balls) |
-| M5 | Next-over predictions (lock on ball 1, unique constraint, 10/3/0, leaderboard) | **done** | Local concurrent 5-parallel race test passes; live `201` + `409 DUPLICATE_PREDICTION` verified |
-| M6 | Fan chat (5 allowed / 10s rate limit, 20 blocked / 10s cap, XSS escape, local + LLM moderation) | **done** | Local tests pass (incl. 1 abusive + 5 clean = all `201`, and 21st abusive = `429`); live `422` + `429` (`Retry-After`) verified. Live LLM moderation not verified (fallback active on Render) |
-| M7 | AI commentary + grounded Ask-the-Match + prompt-injection guard | **partial** | Guardrails, refusals, template fallbacks, and non-blocking broadcast verified locally & live; real LLM key is **not** active on Render yet (live responses came from deterministic templates) |
-| G1 | Redis pub/sub, distributed simulator lock, shared rate limit | **partial** | Implemented and unit-tested with mocks only; **not** tested against a live Redis server |
-| G2 | 3-highlight grounded innings summary | **done** | Returns 3 grounded highlights locally & live (`source: "template"` on Render until real LLM key is set) |
-| Bonus | PWA manifest, service worker, offline scorecard cache, wicket alerts | **partial** | Built and served (`200` on `/sw.js` and `/manifest.webmanifest`), **not** interactively verified in a real browser |
+| ID | Feature | Status | Proof (file / test / command) & Honest Notes |
+|----|---------|--------|----------------------------------------------|
+| M1 | Auth (JWT signup/login, roles, admin seed, auth rate limit) | **partial** | `server/src/auth/*`, `server/tests/phase1.contract.test.ts` (`11/11`). Live `signup` `201`, dup `409`, `login` `200`/`401` same msg, `simulate` `401`/`403` verified. **Live admin `POST /simulate 200` not verified** (prod admin password not used in automated check). |
+| M2 | Match list, ball simulator (3s T20, cycles, restart resume) | **done** | `server/src/matches/simulator.ts`, `server/src/matches/store.ts`, `server/tests/phase2.contract.test.ts` (`6/6`), `server/tests/unit/simulator.test.ts` (`6/6`). Live Render verified at `CYCLE=9 LAST_SEQ=2010` (`GET /api/matches/demo/scoreboard`). |
+| M3 | Pure `computeScoreboard` (wides, no-balls, wickets, `12.3`, RR w/ 0-ball guard) | **done** | `server/src/matches/scoreboard.ts`, `server/tests/unit/scoreboard.test.ts` (`7/7`). All 1,312 live DB rows audited against running totals (`0` scoreboard math bugs; 3 innings-1 final-ball commentary bugs fixed in `2792b42`). |
+| M4 | Realtime WS hub (buffer-then-flush replay, single stringify, reconnect) | **done** | `server/src/realtime/wsHub.ts`, `client/src/hooks/useMatchSocket.ts`, `server/tests/phase3.ws.test.ts` (`4/4`). Live `scripts/loadtest.ts` (50 clients, 60s concurrent): `p50 5ms, p95 204ms, max 870ms`, `0` missed, `0` dupes. Live `scripts/reconnect-test.ts` (concurrent): `1,760` contiguous balls (`1..1760`). |
+| M5 | Next-over predictions (lock on ball 1, unique constraint, 10/3/0, leaderboard) | **done** | `server/src/predictions/*`, `server/tests/unit/predictions.test.ts` (`3/3`), `server/tests/phase4.contract.test.ts` (`6/6`, incl. 5-parallel race test). Live `201` + `409 DUPLICATE_PREDICTION` + `GET /leaderboard` `200` verified. |
+| M6 | Fan chat (5 allowed / 10s, 20 blocked / 10s, XSS escape, local + LLM moderation) | **partial** | `server/src/chat/*`, `server/tests/unit/rateLimit.test.ts` (`4/4`), `server/tests/unit/moderation.test.ts` (`7/7`), `server/tests/phase5.contract.test.ts` (`7/7`). Live `422` + `429` (`Retry-After`) verified. **Two-bucket limit (`6e88d16`) is committed locally and not yet deployed to Render; live LLM moderation is not verified.** |
+| M7 | AI commentary + grounded Ask-the-Match + prompt-injection guard | **partial** | `server/src/ai/commentary.ts`, `server/src/ai/ask.ts`, `server/src/ai/verify.ts`, `server/tests/unit/ai.test.ts` (`20/20`), `server/tests/unit/askPanel.test.ts` (`3/3`), `server/tests/unit/consistency.test.ts` (`3/3`), `server/tests/phase6.contract.test.ts` (`5/5`). Live balls arrive before commentary (`65–215ms`) and refusals return `200`, **but live commentary & Ask phrasing are still deterministic templates (`seq 2009..2011` verified template text).** |
+| G1 | Redis pub/sub, distributed simulator lock, shared rate limit | **partial** | `server/src/redis/*`, `server/tests/unit/redis.test.ts` (`4/4`). **Unit-tested with mocks only; NOT tested against a real Redis server or 2 live instances.** |
+| G2 | 3-highlight grounded innings summary | **partial** | `server/src/ai/summary.ts`, `server/tests/unit/summary.test.ts` (`4/4`), `server/tests/phase7.contract.test.ts` (`2/2`). Live `GET /api/matches/demo/summary` returns 3 grounded highlights, **but `source: "template"` (live LLM phrasing not verified).** |
+| Bonus | PWA manifest, service worker, offline scorecard cache, wicket alerts | **partial** | `client/public/manifest.webmanifest`, `client/public/sw.js`, `client/src/components/WicketNotifyToggle.tsx`. HTTP `200` confirmed on `/sw.js` and `/manifest.webmanifest`. **Offline mode, installability, and wicket Notification popups NOT tested in a real browser.** |
 
 ## AI Usage Log
 
 | Tool | What It Was Used For | What Was Changed / Verified by Hand |
 |------|----------------------|--------------------------------------|
-| Antigravity AI coding assistant (Gemini) | Planning phases, writing server/client TypeScript, SQL schema, unit/contract tests, loadtest/reconnect scripts, and docs (`ARCHITECTURE.md`, `API.md`, `WALKTHROUGH.md`, `LEARN.md`) | Fixed Docker Postgres host port clash (`5432 -> 5433`), fixed contract test import paths, fixed Express v5 `req.params.id` typing, fixed `phase4` test assertion (Alice's cumulative 13 pts), fixed `redis.test.ts` mock `eval` arg index, ran real Postgres + live Render contract/WS/reconnect checks, audited git history for secrets |
+| Antigravity AI coding assistant (Gemini) | Planning phases, writing server/client TypeScript, SQL schema, unit/contract tests, loadtest/reconnect scripts, and docs (`ARCHITECTURE.md`, `API.md`, `WALKTHROUGH.md`, `LEARN.md`) | Fixed Docker Postgres host port clash (`5432 -> 5433`), fixed contract test import paths, fixed Express v5 `req.params.id` typing, fixed `phase4` test assertion (Alice's 13 pts), fixed `redis.test.ts` mock `eval` arg index, added Ask input clear (`636288b`), fixed innings-break `0/0` commentary / empty summary / stale scoreboard (`2792b42`), optimized `wsHub.ts` (`07569e2`, `074d0c7`), implemented two-bucket chat limit (`6e88d16`), ran live Render checks & git history secret scan |
 
 ## Known Limitations
 
 - **Render Free cold starts:** The free instance sleeps after ~15 minutes of inactivity (~30–60s cold start; simulator pauses while asleep and resumes cleanly from `MAX(seq)` on wake).
-- **Real LLM key not yet verified on Render:** Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` on Render to verify live LLM commentary, moderation, Ask phrasing, and summaries.
-- **No automated incognito/browser pass yet:** Chrome remote debugging (`DevToolsActivePort`) is unavailable in this environment, so incognito UI login, 360px layout, keyboard focus, PWA offline mode, and wicket notifications require a manual browser check.
-- **Redis tested with mocks only:** Needs a live Redis instance (`REDIS_URL`) to verify multi-instance pub/sub end-to-end.
-- **Two backend files slightly exceed 300 lines:** `server/src/ai/ask.ts` (416 lines) and `server/src/matches/simulator.ts` (341 lines).
+- **Live LLM output not yet verified on Render:** `GET /summary` reports `source: "template"` and `seq 2009..2011` show template commentary; check Render logs for `[ai] llm enabled:` and any `[commentary] LLM failed` line.
+- **No real-browser / incognito pass yet:** Chrome remote debugging (`DevToolsActivePort`) is unavailable in this environment, so incognito UI login, 360px layout, keyboard focus, PWA offline mode, and wicket notifications require a manual browser check.
+- **Redis tested with mocks only:** Needs a live Redis instance (`REDIS_URL`) and 2 running server processes to verify multi-instance pub/sub and leader lock end-to-end.
+- **Unpushed local commit:** `6e88d16` (two-bucket chat rate limit) is committed locally and not yet pushed to `origin/main` / deployed on Render.
+- **Three backend files slightly exceed 320 lines:** `server/src/ai/ask.ts` (416 lines), `server/src/realtime/wsHub.ts` (344 lines), and `server/src/matches/simulator.ts` (341 lines).
 
 ## Documentation
 
