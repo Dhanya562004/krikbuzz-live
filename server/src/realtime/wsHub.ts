@@ -70,13 +70,21 @@ function parseWsSince(raw: string | null): number {
 }
 
 function extractBallSeq(payload: string): number | undefined {
+  // Fast path: avoid full JSON.parse() on every broadcast (especially large scoreboard frames).
+  if (!payload.startsWith('{"type":"ball"')) {
+    return undefined;
+  }
+  const match = /"seq"\s*:\s*(\d+)/.exec(payload);
+  if (match) {
+    return Number(match[1]);
+  }
   try {
     const parsed = JSON.parse(payload) as { type?: string; seq?: unknown };
     if (parsed.type === 'ball' && typeof parsed.seq === 'number') {
       return parsed.seq;
     }
   } catch {
-    // Non-JSON or malformed payload — treat as non-ball message
+    // Malformed payload — treat as non-ball message
   }
   return undefined;
 }
@@ -97,6 +105,7 @@ export class MatchWsHub {
   private readonly broadcaster: Broadcaster;
   private readonly clientsByMatch = new Map<string, Set<ClientState>>();
   private readonly unsubByMatch = new Map<string, () => void>();
+  private readonly matchExistsCache = new Map<string, { exists: boolean; expiresAt: number }>();
   private readonly heartbeatTimer: NodeJS.Timeout;
   private readonly loadReplay: (pool: Pool, matchId: string, sinceSeq: number) => Promise<Ball[]>;
 
@@ -223,6 +232,19 @@ export class MatchWsHub {
     }
   }
 
+  private async checkMatchExists(matchId: string): Promise<boolean> {
+    const now = Date.now();
+    const cached = this.matchExistsCache.get(matchId);
+    if (cached && cached.expiresAt > now) {
+      return cached.exists;
+    }
+    const match = await getMatchById(this.pool, matchId);
+    const exists = Boolean(match);
+    // Cache hits for 30s and misses briefly (5s) so 50+ concurrent connects don't stampede Postgres.
+    this.matchExistsCache.set(matchId, { exists, expiresAt: now + (exists ? 30_000 : 5_000) });
+    return exists;
+  }
+
   private async handleConnection(ws: WebSocket, req: http.IncomingMessage): Promise<void> {
     let url: URL;
     try {
@@ -250,8 +272,8 @@ export class MatchWsHub {
     });
 
     try {
-      const match = await getMatchById(this.pool, matchId);
-      if (!match) {
+      const exists = await this.checkMatchExists(matchId);
+      if (!exists) {
         ws.close(4404, 'Match not found');
         return;
       }
