@@ -135,7 +135,7 @@ export async function classifyIntent(
     const raw = await llm.complete({
       temperature: 0,
       timeoutMs: 4000,
-      maxTokens: 80,
+      maxTokens: 400,
       jsonMode: true,
       messages: [
         {
@@ -392,7 +392,7 @@ export async function answerMatchQuestion(
       const phrased = await llm.complete({
         temperature: 0,
         timeoutMs: 4000,
-        maxTokens: 100,
+        maxTokens: 400,
         messages: [
           {
             role: 'system',

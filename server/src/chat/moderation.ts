@@ -133,7 +133,7 @@ export async function moderateChatMessage(
     const raw = await llm.complete({
       temperature: 0,
       timeoutMs,
-      maxTokens: 120,
+      maxTokens: 400,
       jsonMode: true,
       messages: [
         {

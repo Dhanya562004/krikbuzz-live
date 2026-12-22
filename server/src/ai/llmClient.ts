@@ -57,6 +57,9 @@ export class OpenAiCompatClient implements LlmClient {
       };
       if (opts.maxTokens) body.max_tokens = opts.maxTokens;
       if (opts.jsonMode) body.response_format = { type: 'json_object' };
+      if (this.model.toLowerCase().startsWith('openai/gpt-oss')) {
+        body.reasoning_effort = 'low';
+      }
 
       const res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -80,11 +83,32 @@ export class OpenAiCompatClient implements LlmClient {
       }
 
       const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          completion_tokens_details?: { reasoning_tokens?: number };
+        };
       };
-      const content = data.choices?.[0]?.message?.content;
-      if (typeof content !== 'string' || !content.trim()) {
-        throw new Error('LLM returned empty content');
+      const choice = data.choices?.[0];
+      const finishReason = choice?.finish_reason ?? 'unknown';
+      const content = choice?.message?.content;
+      const isEmpty = typeof content !== 'string' || !content.trim();
+
+      if (finishReason === 'length' || isEmpty) {
+        const promptTok = data.usage?.prompt_tokens ?? 'n/a';
+        const compTok = data.usage?.completion_tokens ?? 'n/a';
+        const reasonTok = data.usage?.completion_tokens_details?.reasoning_tokens ?? 'n/a';
+        const totalTok = data.usage?.total_tokens ?? 'n/a';
+        console.warn(
+          `[ai] incomplete LLM response: finish_reason=${finishReason}, prompt_tokens=${promptTok}, completion_tokens=${compTok}, reasoning_tokens=${reasonTok}, total_tokens=${totalTok}`
+        );
+        throw new Error(
+          finishReason === 'length'
+            ? 'LLM response truncated (finish_reason=length)'
+            : 'LLM returned empty content'
+        );
       }
       return content.trim();
     } finally {

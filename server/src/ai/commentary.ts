@@ -82,7 +82,7 @@ export async function generateBallCommentary(
     const raw = await llm.complete({
       temperature: 0.2,
       timeoutMs,
-      maxTokens: 60,
+      maxTokens: 400,
       messages: [
         {
           role: 'system',

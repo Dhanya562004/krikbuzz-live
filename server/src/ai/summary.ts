@@ -152,7 +152,7 @@ export async function buildInningsSummary(
     const raw = await llm.complete({
       temperature: 0,
       timeoutMs: 4000,
-      maxTokens: 180,
+      maxTokens: 600,
       jsonMode: true,
       messages: [
         {
