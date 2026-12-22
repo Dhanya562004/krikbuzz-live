@@ -2,9 +2,15 @@ import { Pool } from 'pg';
 import { markBallCommitted } from '../metrics';
 import { AlwaysLeaderLock, SimulatorLock } from '../redis/simLock';
 import { Ball, ExtraType, MatchSummary } from '../types';
-import { computeScoreboard, isInningsComplete, Scoreboard } from './scoreboard';
+import {
+  applyBallToScoreboard,
+  computeScoreboard,
+  isInningsComplete,
+  Scoreboard
+} from './scoreboard';
 import {
   BallDraft,
+  CycleChangedError,
   getBallsForCycle,
   getMatchById,
   insertNextBall,
@@ -74,71 +80,69 @@ export function rollDeliveryOutcome(rng: () => number = Math.random): DeliveryOu
   };
 }
 
-function resolveCrease(inningsBalls: Ball[], batters: string[]): { striker: string; nonStriker: string } {
-  let strikerIdx = 0;
-  let nonStrikerIdx = 1;
-  let nextBatterIdx = 2;
+interface CreaseState {
+  strikerIdx: number;
+  nonStrikerIdx: number;
+  nextBatterIdx: number;
+}
 
-  for (const ball of inningsBalls) {
-    if (ball.wicket) {
-      strikerIdx = Math.min(nextBatterIdx, batters.length - 1);
-      nextBatterIdx += 1;
-    } else {
-      const runningRuns =
-        ball.runsBat + (ball.extraType === 'bye' || ball.extraType === 'legbye' ? ball.extras : 0);
-      if (runningRuns % 2 === 1) {
-        [strikerIdx, nonStrikerIdx] = [nonStrikerIdx, strikerIdx];
-      }
-    }
-
-    if (ball.legal && ball.ballInOver === 6) {
+function advanceCreaseState(state: CreaseState, ball: Ball, batterCount: number): CreaseState {
+  let { strikerIdx, nonStrikerIdx, nextBatterIdx } = state;
+  if (ball.wicket) {
+    strikerIdx = Math.min(nextBatterIdx, batterCount - 1);
+    nextBatterIdx += 1;
+  } else {
+    const runningRuns =
+      ball.runsBat + (ball.extraType === 'bye' || ball.extraType === 'legbye' ? ball.extras : 0);
+    if (runningRuns % 2 === 1) {
       [strikerIdx, nonStrikerIdx] = [nonStrikerIdx, strikerIdx];
     }
   }
 
-  return {
-    striker: batters[Math.min(strikerIdx, batters.length - 1)],
-    nonStriker: batters[Math.min(nonStrikerIdx, batters.length - 1)]
-  };
+  if (ball.legal && ball.ballInOver === 6) {
+    [strikerIdx, nonStrikerIdx] = [nonStrikerIdx, strikerIdx];
+  }
+
+  return { strikerIdx, nonStrikerIdx, nextBatterIdx };
 }
 
-export function generateNextBallDraft(
-  cycleBalls: Ball[],
-  match: MatchSummary,
-  rng: () => number = Math.random
-): BallDraft | null {
-  const board = computeScoreboard(cycleBalls, {
-    teamA: match.teamA,
-    teamB: match.teamB,
-    oversLimit: match.oversLimit,
-    cycle: match.currentCycle
-  });
+function resolveCreaseState(inningsBalls: Ball[], batters: string[]): CreaseState {
+  let state: CreaseState = { strikerIdx: 0, nonStrikerIdx: 1, nextBatterIdx: 2 };
+  for (const ball of inningsBalls) {
+    state = advanceCreaseState(state, ball, batters.length);
+  }
+  return state;
+}
 
+function buildDraftFromState(
+  board: Scoreboard,
+  crease: CreaseState,
+  match: MatchSummary,
+  rng: () => number
+): BallDraft | null {
   if (board.status === 'completed') return null;
 
   const activeInnings: 1 | 2 = board.innings1.completed ? 2 : 1;
-  const activeBalls = cycleBalls.filter((b) => b.innings === activeInnings);
+  const activeScore = activeInnings === 2 && board.innings2 ? board.innings2 : board.innings1;
   const battingTeam = activeInnings === 1 ? match.teamA : match.teamB;
   const bowlingTeam = activeInnings === 1 ? match.teamB : match.teamA;
 
   const battingRoster = getRosterForTeam(battingTeam);
   const bowlingRoster = getRosterForTeam(bowlingTeam);
 
-  const legalBallsBefore = activeBalls.filter((b) => b.legal).length;
+  const legalBallsBefore = activeScore.legalBalls;
   const over = Math.floor(legalBallsBefore / 6);
   const legalInOverBefore = legalBallsBefore % 6;
 
-  const { striker } = resolveCrease(activeBalls, battingRoster.batters);
+  const striker = battingRoster.batters[Math.min(crease.strikerIdx, battingRoster.batters.length - 1)];
   const bowler = bowlingRoster.bowlers[over % bowlingRoster.bowlers.length];
 
   const outcome = rollDeliveryOutcome(rng);
   const ballInOver = outcome.legal ? legalInOverBefore + 1 : legalInOverBefore;
   const totalRuns = outcome.runsBat + outcome.extras;
 
-  const runsBefore = activeBalls.reduce((sum, b) => sum + b.totalRuns, 0);
-  const wicketsBefore = activeBalls.filter((b) => b.wicket).length;
-  const runsAfter = runsBefore + totalRuns;
-  const wicketsAfter = wicketsBefore + (outcome.wicket ? 1 : 0);
+  const runsAfter = activeScore.runs + totalRuns;
+  const wicketsAfter = activeScore.wickets + (outcome.wicket ? 1 : 0);
   const legalAfter = legalBallsBefore + (outcome.legal ? 1 : 0);
 
   const target = activeInnings === 2 ? board.target : null;
@@ -173,6 +177,26 @@ export function generateNextBallDraft(
   };
 }
 
+export function generateNextBallDraft(
+  cycleBalls: Ball[],
+  match: MatchSummary,
+  rng: () => number = Math.random
+): BallDraft | null {
+  const board = computeScoreboard(cycleBalls, {
+    teamA: match.teamA,
+    teamB: match.teamB,
+    oversLimit: match.oversLimit,
+    cycle: match.currentCycle
+  });
+  if (board.status === 'completed') return null;
+
+  const activeInnings: 1 | 2 = board.innings1.completed ? 2 : 1;
+  const activeBalls = cycleBalls.filter((b) => b.innings === activeInnings);
+  const battingTeam = activeInnings === 1 ? match.teamA : match.teamB;
+  const crease = resolveCreaseState(activeBalls, getRosterForTeam(battingTeam).batters);
+  return buildDraftFromState(board, crease, match, rng);
+}
+
 export interface SimulatorStatus {
   matchId: string;
   running: boolean;
@@ -186,6 +210,13 @@ export interface StepResult {
   scoreboard: Scoreboard;
 }
 
+interface CachedCycleState {
+  match: MatchSummary;
+  scoreboard: Scoreboard;
+  activeInnings: 1 | 2;
+  crease: CreaseState;
+}
+
 export class MatchSimulator {
   private readonly pool: Pool;
   private readonly matchId: string;
@@ -197,6 +228,7 @@ export class MatchSimulator {
   private ticking = false;
   private running = false;
   private completedAtMs: number | null = null;
+  private state: CachedCycleState | null = null;
 
   constructor(
     pool: Pool,
@@ -244,6 +276,7 @@ export class MatchSimulator {
   async reset(): Promise<MatchSummary> {
     const match = await startNewCycle(this.pool, this.matchId);
     this.completedAtMs = null;
+    this.state = null;
     return match;
   }
 
@@ -274,28 +307,53 @@ export class MatchSimulator {
     this.ticking = true;
     try {
       // Only the single lock leader emits automatic balls in multi-instance mode.
-      const hasLock = this.lock.isLeader()
+      const wasLeader = this.lock.isLeader();
+      const hasLock = wasLeader
         ? await this.lock.renew()
         : await this.lock.tryAcquire();
       if (!hasLock) return;
+      if (!wasLeader) {
+        // Re-hydrate from Postgres whenever leadership is newly acquired.
+        this.state = null;
+      }
 
       await this.emitOneBall(false, Math.random);
     } catch (err) {
+      this.state = null;
       console.error('[simulator] tick error (continuing loop):', err instanceof Error ? err.message : err);
     } finally {
       this.ticking = false;
     }
   }
 
+  private async hydrateState(): Promise<CachedCycleState | null> {
+    const match = await getMatchById(this.pool, this.matchId);
+    if (!match) return null;
+    const cycleBalls = await getBallsForCycle(this.pool, this.matchId, match.currentCycle);
+    const scoreboard = computeScoreboard(cycleBalls, {
+      teamA: match.teamA,
+      teamB: match.teamB,
+      oversLimit: match.oversLimit,
+      cycle: match.currentCycle
+    });
+    const activeInnings: 1 | 2 = scoreboard.innings1.completed ? 2 : 1;
+    const activeBalls = cycleBalls.filter((b) => b.innings === activeInnings);
+    const battingTeam = activeInnings === 1 ? match.teamA : match.teamB;
+    const crease = resolveCreaseState(activeBalls, getRosterForTeam(battingTeam).batters);
+    const hydrated: CachedCycleState = { match, scoreboard, activeInnings, crease };
+    this.state = hydrated;
+    return hydrated;
+  }
+
   private async emitOneBall(
     forceNewCycle: boolean,
-    rng: () => number
+    rng: () => number,
+    retriedCycle: boolean = false
   ): Promise<StepResult | null> {
-    let match = await getMatchById(this.pool, this.matchId);
-    if (!match) return null;
+    let state = this.state ?? (await this.hydrateState());
+    if (!state) return null;
 
-    let cycleBalls = await getBallsForCycle(this.pool, this.matchId, match.currentCycle);
-    let draft = generateNextBallDraft(cycleBalls, match, rng);
+    let draft = buildDraftFromState(state.scoreboard, state.crease, state.match, rng);
 
     if (!draft) {
       if (!forceNewCycle) {
@@ -308,22 +366,71 @@ export class MatchSimulator {
         }
       }
       // Match finished: start next cycle without ever resetting seq.
-      match = await startNewCycle(this.pool, this.matchId);
+      const nextMatch = await startNewCycle(this.pool, this.matchId);
       this.completedAtMs = null;
-      cycleBalls = [];
-      draft = generateNextBallDraft(cycleBalls, match, rng);
+      state = {
+        match: nextMatch,
+        scoreboard: computeScoreboard([], {
+          teamA: nextMatch.teamA,
+          teamB: nextMatch.teamB,
+          oversLimit: nextMatch.oversLimit,
+          cycle: nextMatch.currentCycle
+        }),
+        activeInnings: 1,
+        crease: { strikerIdx: 0, nonStrikerIdx: 1, nextBatterIdx: 2 }
+      };
+      this.state = state;
+      draft = buildDraftFromState(state.scoreboard, state.crease, state.match, rng);
       if (!draft) return null;
     }
 
     // 1. Persist to PostgreSQL FIRST.
-    const savedBall = await insertNextBall(this.pool, this.matchId, draft);
+    let savedBall: Ball;
+    try {
+      savedBall = await insertNextBall(this.pool, this.matchId, draft, {
+        checkCurrentCycle: true
+      });
+    } catch (err) {
+      this.state = null;
+      if (err instanceof CycleChangedError && !retriedCycle) {
+        // An external update bumped matches.current_cycle; re-hydrate once from Postgres and retry.
+        return this.emitOneBall(forceNewCycle, rng, true);
+      }
+      throw err;
+    }
     markBallCommitted(savedBall.seq);
-    const updatedScoreboard = computeScoreboard([...cycleBalls, savedBall], {
-      teamA: match.teamA,
-      teamB: match.teamB,
-      oversLimit: match.oversLimit,
-      cycle: match.currentCycle
-    });
+
+    const opts = {
+      teamA: state.match.teamA,
+      teamB: state.match.teamB,
+      oversLimit: state.match.oversLimit,
+      cycle: state.match.currentCycle
+    };
+    const updatedScoreboard = applyBallToScoreboard(state.scoreboard, savedBall, opts);
+    const updatedMatch: MatchSummary = {
+      ...state.match,
+      status: updatedScoreboard.status
+    };
+
+    const nextActiveInnings: 1 | 2 = updatedScoreboard.innings1.completed ? 2 : 1;
+    let nextCrease: CreaseState;
+    if (nextActiveInnings !== state.activeInnings) {
+      nextCrease = { strikerIdx: 0, nonStrikerIdx: 1, nextBatterIdx: 2 };
+    } else {
+      const battingTeam = nextActiveInnings === 1 ? updatedMatch.teamA : updatedMatch.teamB;
+      nextCrease = advanceCreaseState(
+        state.crease,
+        savedBall,
+        getRosterForTeam(battingTeam).batters.length
+      );
+    }
+
+    this.state = {
+      match: updatedMatch,
+      scoreboard: updatedScoreboard,
+      activeInnings: nextActiveInnings,
+      crease: nextCrease
+    };
 
     if (updatedScoreboard.status === 'completed') {
       this.completedAtMs = Date.now();

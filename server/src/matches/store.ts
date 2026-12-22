@@ -2,6 +2,13 @@ import { Pool } from 'pg';
 import { withTransaction } from '../db';
 import { Ball, ExtraType, MatchStatus, MatchSummary } from '../types';
 
+export class CycleChangedError extends Error {
+  constructor(expected: number, actual: number) {
+    super(`Match cycle changed from ${expected} to ${actual}`);
+    this.name = 'CycleChangedError';
+  }
+}
+
 export interface BallDraft {
   cycle: number;
   innings: 1 | 2;
@@ -126,16 +133,21 @@ export async function getMaxSeq(pool: Pool, matchId: string): Promise<number> {
 export async function insertNextBall(
   pool: Pool,
   matchId: string,
-  draft: BallDraft
+  draft: BallDraft,
+  opts: { checkCurrentCycle?: boolean } = {}
 ): Promise<Ball> {
   return withTransaction(pool, async (client) => {
     // Lock the match row so concurrent writers assign strictly increasing, gapless seq values.
     const lockRes = await client.query(
-      'SELECT id FROM matches WHERE id = $1 FOR UPDATE',
+      'SELECT id, current_cycle FROM matches WHERE id = $1 FOR UPDATE',
       [matchId]
     );
     if (lockRes.rowCount === 0) {
       throw new Error(`Match not found: ${matchId}`);
+    }
+    const dbCycle = Number(lockRes.rows[0].current_cycle);
+    if (opts.checkCurrentCycle && dbCycle !== draft.cycle) {
+      throw new CycleChangedError(draft.cycle, dbCycle);
     }
 
     const seqRes = await client.query(

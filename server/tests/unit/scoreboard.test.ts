@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computeRunRate, computeScoreboard, formatOvers } from '../../src/matches/scoreboard';
-import { Ball } from '../../src/types';
+import {
+  applyBallToScoreboard,
+  computeRunRate,
+  computeScoreboard,
+  formatOvers
+} from '../../src/matches/scoreboard';
+import { generateNextBallDraft } from '../../src/matches/simulator';
+import { Ball, MatchSummary } from '../../src/types';
 
 function makeBall(overrides: Partial<Ball>): Ball {
   return {
@@ -186,5 +192,57 @@ describe('computeScoreboard', () => {
       { oversLimit: 1 }
     );
     expect(chasedShort.resultText).toMatch(/won by 4 runs/);
+  });
+});
+
+describe('applyBallToScoreboard incremental parity', () => {
+  it('matches computeScoreboard identically across a full simulated 2-innings match', () => {
+    const match: MatchSummary = {
+      id: 'demo',
+      name: 'Deccan Comets vs Coastal Mavericks',
+      status: 'live',
+      teams: ['Deccan Comets', 'Coastal Mavericks'],
+      teamA: 'Deccan Comets',
+      teamB: 'Coastal Mavericks',
+      oversLimit: 2,
+      currentCycle: 1
+    };
+    const opts = { teamA: match.teamA, teamB: match.teamB, oversLimit: match.oversLimit, cycle: 1 };
+    const rolls = [0.1, 0.5, 0.7, 0.765, 0.85, 0.9, 0.93, 0.95, 0.965, 0.99, 0.4, 0.86];
+    let rollIdx = 0;
+    const rng = () => rolls[rollIdx++ % rolls.length];
+
+    const history: Ball[] = [];
+    let incremental = computeScoreboard([], opts);
+    for (let seq = 1; seq <= 40; seq++) {
+      const draft = generateNextBallDraft(history, match, rng);
+      if (!draft) break;
+      const ball: Ball = {
+        matchId: 'demo',
+        seq,
+        cycle: draft.cycle,
+        innings: draft.innings,
+        over: draft.over,
+        ballInOver: draft.ballInOver,
+        legal: draft.legal,
+        batter: draft.batter,
+        bowler: draft.bowler,
+        runsBat: draft.runsBat,
+        extras: draft.extras,
+        extraType: draft.extraType,
+        totalRuns: draft.totalRuns,
+        wicket: draft.wicket,
+        dismissal: draft.dismissal,
+        commentary: null,
+        commentarySource: null,
+        createdAt: `2026-01-01T00:00:${String(seq).padStart(2, '0')}.000Z`
+      };
+      history.push(ball);
+      incremental = applyBallToScoreboard(incremental, ball, opts);
+      const recomputed = computeScoreboard(history, opts);
+      expect(incremental).toEqual(recomputed);
+    }
+    expect(incremental.status).toBe('completed');
+    expect(history.length).toBeGreaterThan(10);
   });
 });

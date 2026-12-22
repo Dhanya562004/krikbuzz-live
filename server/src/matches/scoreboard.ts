@@ -139,20 +139,197 @@ function summarizeInnings(
   };
 }
 
-function computeNextOver(
+function computeNextOverFromMap(
   activeInnings: 1 | 2,
-  activeBalls: Ball[],
+  overRuns: Record<number, number>,
   completed: boolean,
   oversLimit: number
 ): { innings: 1 | 2; over: number } | null {
   if (completed) return null;
-  const bowledOvers = new Set(activeBalls.map((b) => b.over));
   for (let over = 0; over < oversLimit; over++) {
-    if (!bowledOvers.has(over)) {
+    if (overRuns[over] === undefined) {
       return { innings: activeInnings, over };
     }
   }
   return null;
+}
+
+function finalizeScoreboard(
+  cycle: number,
+  innings1: InningsScore,
+  innings2: InningsScore | null,
+  teamA: string,
+  teamB: string,
+  oversLimit: number,
+  currentBatter: string | null,
+  currentBowler: string | null,
+  lastSeq: number,
+  recentBalls: Ball[]
+): Scoreboard {
+  const target = innings1.completed ? innings1.runs + 1 : null;
+  const activeInnings: 1 | 2 = innings2 ? 2 : 1;
+  const activeScore = innings2 ?? innings1;
+
+  let status: MatchStatus = 'live';
+  let resultText: string | null = null;
+  if (innings2?.completed && target !== null) {
+    status = 'completed';
+    if (innings2.runs >= target) {
+      resultText = `${teamB} won by ${10 - innings2.wickets} wicket${10 - innings2.wickets === 1 ? '' : 's'}`;
+    } else if (innings2.runs === innings1.runs) {
+      resultText = 'Match tied';
+    } else {
+      const margin = innings1.runs - innings2.runs;
+      resultText = `${teamA} won by ${margin} run${margin === 1 ? '' : 's'}`;
+    }
+  } else if (innings1.completed && innings2 && innings2.legalBalls === 0 && Object.keys(innings2.overRuns).length === 0) {
+    status = 'innings_break';
+  }
+
+  const runsNeeded =
+    activeInnings === 2 && target !== null && !activeScore.completed
+      ? Math.max(0, target - activeScore.runs)
+      : null;
+
+  const nextOver = computeNextOverFromMap(
+    activeInnings,
+    activeScore.overRuns,
+    status === 'completed',
+    oversLimit
+  );
+
+  return {
+    cycle,
+    status,
+    innings: activeInnings,
+    runs: activeScore.runs,
+    wickets: activeScore.wickets,
+    legalBalls: activeScore.legalBalls,
+    overs: activeScore.overs,
+    runRate: activeScore.runRate,
+    extras: activeScore.extras,
+    target,
+    runsNeeded,
+    currentBatter,
+    currentBowler,
+    nextOver,
+    resultText,
+    lastSeq,
+    innings1,
+    innings2,
+    recentBalls
+  };
+}
+
+function applyBallToInnings(
+  inn: InningsScore,
+  ball: Ball,
+  oversLimit: number,
+  target: number | null
+): InningsScore {
+  const runs = inn.runs + ball.totalRuns;
+  const extras = inn.extras + ball.extras;
+  const legalBalls = inn.legalBalls + (ball.legal ? 1 : 0);
+  const fours = inn.fours + (ball.runsBat === 4 ? 1 : 0);
+  const sixes = inn.sixes + (ball.runsBat === 6 ? 1 : 0);
+  const overRuns = {
+    ...inn.overRuns,
+    [ball.over]: (inn.overRuns[ball.over] ?? 0) + ball.totalRuns
+  };
+  let wickets = inn.wickets;
+  let fallOfWickets = inn.fallOfWickets;
+  if (ball.wicket) {
+    wickets += 1;
+    fallOfWickets = [
+      ...fallOfWickets,
+      {
+        wicketNumber: wickets,
+        score: runs,
+        overs: formatOvers(legalBalls),
+        batter: ball.batter,
+        bowler: ball.bowler,
+        dismissal: ball.dismissal,
+        seq: ball.seq
+      }
+    ];
+  }
+
+  return {
+    ...inn,
+    runs,
+    wickets,
+    legalBalls,
+    overs: formatOvers(legalBalls),
+    runRate: computeRunRate(runs, legalBalls),
+    extras,
+    fours,
+    sixes,
+    completed: isInningsComplete(runs, wickets, legalBalls, oversLimit, target),
+    fallOfWickets,
+    overRuns
+  };
+}
+
+/**
+ * Incrementally applies one committed ball to an existing Scoreboard snapshot in O(1).
+ * Produces the exact same result as recomputing computeScoreboard over the full cycle.
+ */
+export function applyBallToScoreboard(
+  prev: Scoreboard,
+  ball: Ball,
+  opts: ScoreboardOptions = {}
+): Scoreboard {
+  const teamA = opts.teamA ?? prev.innings1.battingTeam ?? DEMO_TEAMS.teamA.name;
+  const teamB = opts.teamB ?? prev.innings1.bowlingTeam ?? DEMO_TEAMS.teamB.name;
+  const oversLimit = opts.oversLimit ?? 20;
+
+  if (ball.cycle !== prev.cycle) {
+    return computeScoreboard([ball], { teamA, teamB, oversLimit, cycle: ball.cycle });
+  }
+
+  let innings1 = prev.innings1;
+  let innings2 = prev.innings2;
+
+  if (ball.innings === 1) {
+    innings1 = applyBallToInnings(innings1, ball, oversLimit, null);
+    if (innings1.completed && !innings2) {
+      innings2 = summarizeInnings(2, [], teamB, teamA, oversLimit, innings1.runs + 1);
+    }
+  } else {
+    const target = innings1.completed ? innings1.runs + 1 : null;
+    const baseInn2 = innings2 ?? summarizeInnings(2, [], teamB, teamA, oversLimit, target);
+    innings2 = applyBallToInnings(baseInn2, ball, oversLimit, target);
+  }
+
+  const activeIsInn2 = innings2 !== null;
+  const activeBallChanged =
+    (activeIsInn2 && ball.innings === 2) || (!activeIsInn2 && ball.innings === 1);
+  const currentBatter = activeBallChanged
+    ? ball.batter
+    : activeIsInn2 && innings2 && innings2.legalBalls === 0 && Object.keys(innings2.overRuns).length === 0
+      ? null
+      : prev.currentBatter;
+  const currentBowler = activeBallChanged
+    ? ball.bowler
+    : activeIsInn2 && innings2 && innings2.legalBalls === 0 && Object.keys(innings2.overRuns).length === 0
+      ? null
+      : prev.currentBowler;
+
+  const recentBalls = [ball, ...prev.recentBalls].slice(0, 12);
+  const lastSeq = Math.max(prev.lastSeq, ball.seq);
+
+  return finalizeScoreboard(
+    prev.cycle,
+    innings1,
+    innings2,
+    teamA,
+    teamB,
+    oversLimit,
+    currentBatter,
+    currentBowler,
+    lastSeq,
+    recentBalls
+  );
 }
 
 export function computeScoreboard(balls: Ball[], opts: ScoreboardOptions = {}): Scoreboard {
@@ -175,60 +352,20 @@ export function computeScoreboard(balls: Ball[], opts: ScoreboardOptions = {}): 
       ? summarizeInnings(2, inn2Balls, teamB, teamA, oversLimit, target)
       : null;
 
-  const activeInnings: 1 | 2 = innings2 ? 2 : 1;
-  const activeScore = innings2 ?? innings1;
   const activeBalls = innings2 ? inn2Balls : inn1Balls;
   const lastBall = activeBalls.length > 0 ? activeBalls[activeBalls.length - 1] : null;
   const globalLastSeq = cycleBalls.length > 0 ? cycleBalls[cycleBalls.length - 1].seq : 0;
 
-  let status: MatchStatus = 'live';
-  let resultText: string | null = null;
-  if (innings2?.completed && target !== null) {
-    status = 'completed';
-    if (innings2.runs >= target) {
-      resultText = `${teamB} won by ${10 - innings2.wickets} wicket${10 - innings2.wickets === 1 ? '' : 's'}`;
-    } else if (innings2.runs === innings1.runs) {
-      resultText = 'Match tied';
-    } else {
-      const margin = innings1.runs - innings2.runs;
-      resultText = `${teamA} won by ${margin} run${margin === 1 ? '' : 's'}`;
-    }
-  } else if (innings1.completed && inn2Balls.length === 0) {
-    status = 'innings_break';
-  }
-
-  const runsNeeded =
-    activeInnings === 2 && target !== null && !activeScore.completed
-      ? Math.max(0, target - activeScore.runs)
-      : null;
-
-  // When in innings_break with 0 balls in innings 2, next open over is (2, 0).
-  const nextOver = computeNextOver(
-    activeInnings,
-    activeBalls,
-    status === 'completed',
-    oversLimit
-  );
-
-  return {
+  return finalizeScoreboard(
     cycle,
-    status,
-    innings: activeInnings,
-    runs: activeScore.runs,
-    wickets: activeScore.wickets,
-    legalBalls: activeScore.legalBalls,
-    overs: activeScore.overs,
-    runRate: activeScore.runRate,
-    extras: activeScore.extras,
-    target,
-    runsNeeded,
-    currentBatter: lastBall?.batter ?? null,
-    currentBowler: lastBall?.bowler ?? null,
-    nextOver,
-    resultText,
-    lastSeq: globalLastSeq,
     innings1,
     innings2,
-    recentBalls: cycleBalls.slice(-12).reverse()
-  };
+    teamA,
+    teamB,
+    oversLimit,
+    lastBall?.batter ?? null,
+    lastBall?.bowler ?? null,
+    globalLastSeq,
+    cycleBalls.slice(-12).reverse()
+  );
 }
