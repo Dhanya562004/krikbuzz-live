@@ -4,7 +4,10 @@ import { MatchSimulator } from '../matches/simulator';
 import { Broadcaster } from '../realtime/broadcaster';
 import { Ball } from '../types';
 import { CircuitBreaker, LlmClient } from './llmClient';
-import { allNumbersGrounded, isSingleLineMaxWords } from './verify';
+import { checkCommentaryOutput, CommentaryBallContext } from './commentaryCheck';
+
+export { checkCommentaryOutput };
+export type { CommentaryBallContext, CommentaryCheckResult } from './commentaryCheck';
 
 export interface CommentaryJob {
   ball: Ball;
@@ -45,10 +48,12 @@ export function buildTemplateCommentary(job: CommentaryJob): string {
   return `${ball.batter} takes ${ball.runsBat} off ${ball.bowler}. Score ${runs}/${wickets}.`;
 }
 
-export function validateCommentaryOutput(text: string, inputData: unknown): boolean {
-  const cleaned = text.trim().replace(/^["']|["']$/g, '');
-  if (!isSingleLineMaxWords(cleaned, 20)) return false;
-  return allNumbersGrounded(cleaned, inputData);
+export function validateCommentaryOutput(
+  text: string,
+  inputData: unknown,
+  ball?: CommentaryBallContext
+): boolean {
+  return checkCommentaryOutput(text, inputData, ball).ok;
 }
 
 export async function generateBallCommentary(
@@ -87,7 +92,7 @@ export async function generateBallCommentary(
         {
           role: 'system',
           content:
-            'Write ONE line (max 20 words) of cricket commentary using ONLY the facts provided. Do not mention any player, number or event that is not in the data.'
+            'Write ONE line (max 20 words) of cricket commentary using ONLY the facts provided. Do not mention any player, number or event that is not in the data. Never mention a wicket unless wicket is true; only name the provided batter and bowler.'
         },
         {
           role: 'user',
@@ -97,8 +102,9 @@ export async function generateBallCommentary(
     });
 
     const cleaned = raw.trim().replace(/^["']|["']$/g, '');
-    if (!validateCommentaryOutput(cleaned, facts)) {
-      console.warn('[commentary] LLM output failed validation, using template');
+    const check = checkCommentaryOutput(cleaned, facts, job.ball);
+    if (!check.ok) {
+      console.warn(`[commentary] rejected: ${check.reason}`);
       return { text: template, source: 'template' };
     }
 

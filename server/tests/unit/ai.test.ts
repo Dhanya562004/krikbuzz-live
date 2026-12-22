@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { classifyIntentByKeyword } from '../../src/ai/ask';
 import {
   buildTemplateCommentary,
+  checkCommentaryOutput,
   generateBallCommentary,
   validateCommentaryOutput
 } from '../../src/ai/commentary';
@@ -87,6 +88,169 @@ describe('commentary generation and circuit breaker', () => {
     const res = await generateBallCommentary(job, badLlm, new CircuitBreaker(), 4000);
     expect(res.source).toBe('template');
     expect(res.text).not.toContain('200');
+  });
+
+  it('rejects exact seq 3989 wicket hallucination when wicket=false and logs safe reason', async () => {
+    const dotBall: Ball = {
+      ...sampleBall,
+      seq: 3989,
+      over: 8,
+      ballInOver: 1,
+      batter: 'Vikram Shetty',
+      bowler: 'Nitin Sundaram',
+      runsBat: 0,
+      extras: 0,
+      extraType: null,
+      totalRuns: 0,
+      wicket: false,
+      dismissal: null
+    };
+    const facts = {
+      batter: dotBall.batter,
+      bowler: dotBall.bowler,
+      runsBat: 0,
+      extras: 0,
+      extraType: null,
+      totalRuns: 0,
+      wicket: false,
+      dismissal: null,
+      innings: 1,
+      overDisplay: '8.1',
+      score: '60/1',
+      overs: '8.1'
+    };
+    const hallucinated =
+      'Vikram Shetty is out for a duck, bowled by Nitin Sundaram, score remains 60/1 after 8.1 overs.';
+    expect(validateCommentaryOutput(hallucinated, facts, dotBall)).toBe(false);
+    expect(checkCommentaryOutput(hallucinated, facts, dotBall)).toEqual({
+      ok: false,
+      reason: 'wicket word with wicket=false'
+    });
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const badLlm: LlmClient = { isConfigured: () => true, complete: async () => hallucinated };
+      const res = await generateBallCommentary(
+        { ball: dotBall, runs: 60, wickets: 1, overs: '8.1' },
+        badLlm,
+        new CircuitBreaker(),
+        4000
+      );
+      expect(res.source).toBe('template');
+      expect(warnSpy).toHaveBeenCalledWith('[commentary] rejected: wicket word with wicket=false');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('accepts exact seq 3992 wide commentary', () => {
+    const wideBall: Ball = {
+      ...sampleBall,
+      seq: 3992,
+      over: 8,
+      ballInOver: 3,
+      legal: false,
+      batter: 'Vikram Shetty',
+      bowler: 'Nitin Sundaram',
+      runsBat: 0,
+      extras: 1,
+      extraType: 'wide',
+      totalRuns: 1,
+      wicket: false,
+      dismissal: null
+    };
+    const facts = {
+      batter: wideBall.batter,
+      bowler: wideBall.bowler,
+      runsBat: 0,
+      extras: 1,
+      extraType: 'wide',
+      totalRuns: 1,
+      wicket: false,
+      dismissal: null,
+      innings: 1,
+      overDisplay: '8.3',
+      score: '63/1',
+      overs: '8.3'
+    };
+    const text = "Vikram Shetty misses Nitin Sundaram's wide, adding one run to 63/1 at 8.3 overs.";
+    expect(checkCommentaryOutput(text, facts, wideBall)).toEqual({ ok: true });
+  });
+
+  it('rejects dismissal mismatch, false boundary, dot on runs, false extra, unknown player, and wrong number word', () => {
+    const dotBall: Ball = {
+      ...sampleBall,
+      runsBat: 0,
+      extras: 0,
+      extraType: null,
+      totalRuns: 0,
+      wicket: false,
+      dismissal: null
+    };
+    const dotFacts = {
+      batter: dotBall.batter,
+      bowler: dotBall.bowler,
+      runsBat: 0,
+      extras: 0,
+      extraType: null,
+      totalRuns: 0,
+      wicket: false,
+      dismissal: null,
+      score: '60/1',
+      overs: '8.1'
+    };
+
+    const caughtBall: Ball = { ...dotBall, wicket: true, dismissal: 'caught' };
+    expect(
+      checkCommentaryOutput('Aarav Nair is bowled by Chirag Bansal.', dotFacts, caughtBall).ok
+    ).toBe(false);
+
+    // False boundary and dot contradictions
+    expect(
+      checkCommentaryOutput('Aarav Nair hits a four off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Aarav Nair launches a six off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Dot ball defended by Aarav Nair.', { ...sampleBall, score: '4/0' }, sampleBall).ok
+    ).toBe(false);
+
+    // False extras
+    expect(
+      checkCommentaryOutput('Wide delivery from Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('No-ball from Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Leg bye sneaked off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+
+    // Unknown or other roster player
+    expect(
+      checkCommentaryOutput('Virat Kohli defends Chirag Bansal calmly.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Rohan Kulkarni defends Chirag Bansal calmly.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Defended back to Kohli calmly.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Solid block off Bumrah calmly.', dotFacts, dotBall).ok
+    ).toBe(false);
+
+    // Number words disagreeing with ball runs even when digit appears in score (60/1)
+    expect(
+      checkCommentaryOutput('Aarav Nair takes a single off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Aarav Nair adds one run off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
+    expect(
+      checkCommentaryOutput('Aarav Nair takes a couple off Chirag Bansal.', dotFacts, dotBall).ok
+    ).toBe(false);
   });
 });
 
