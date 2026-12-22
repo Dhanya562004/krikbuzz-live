@@ -29,6 +29,9 @@ async function main(): Promise<void> {
     simulatorLock
   );
   const llm = new OpenAiCompatClient(config);
+  console.log(
+    `[ai] llm enabled: ${llm.isConfigured() ? 'yes' : 'no'}, model: ${config.llmModel || 'none'}`
+  );
   const app = createApp({ pool, config, simulator, broadcaster, llm, chatRateLimiter });
   const server = http.createServer(app);
   const wsHub = new MatchWsHub(server, pool, broadcaster);
