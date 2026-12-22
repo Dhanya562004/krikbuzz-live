@@ -76,3 +76,8 @@ Each entry records an ambiguity in the spec, the option picked, why, and the alt
 - **Decision:** Compile `server/` to CommonJS (`"module": "CommonJS"`).
 - **Why:** Zero ESM extension headaches across `pg`, `ws`, `bcryptjs`, `jsonwebtoken`, `vitest`, and `tsx`.
 - **Alternative:** Native Node ESM with `.js` import specifiers.
+
+## 16. Two-bucket chat rate limit (allowed vs. blocked)
+- **Decision:** Count **only allowed messages** toward the `5 / 10s` per-user limit (`429` + `Retry-After` on the 6th allowed message). Blocked (`422`) messages do **not** consume those 5 slots. Track blocked attempts in a separate, looser `20 / 10s` per-user cap (`429` + `Retry-After` on the 21st blocked attempt), checked *before* calling the moderation LLM.
+- **Why:** A genuine fan who hits an accidental `422` still gets their full 5 clean messages per 10s, while repeated abuse spam is still capped so it cannot flood the moderation LLM API or bill.
+- **Alternative:** Single `5 / 10s` limiter before moderation (caused a blocked `422` message to consume a clean message slot).

@@ -52,7 +52,9 @@ export function createChatRouter({
 }: ChatRouterDeps): Router {
   const router = Router({ mergeParams: true });
   const { requireAuth } = createAuthMiddleware(pool, config.jwtSecret);
-  const limiter = rateLimiter ?? new InMemoryChatRateLimiter();
+  const allowedLimiter = rateLimiter ?? new InMemoryChatRateLimiter();
+  // Separate looser cap on blocked attempts (20 / 10s) so abuse spam cannot flood the moderation LLM.
+  const blockedLimiter = new SlidingWindowLimiter(20, 10_000);
 
   router.get('/:id/chat', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -83,9 +85,28 @@ export function createChatRouter({
         }
 
         const { text } = ChatBodySchema.parse(req.body);
+        const userId = req.user!.id;
 
-        // Enforce 5 messages per 10 seconds per user.
-        const rate = await limiter.check(req.user!.id);
+        // 1. Check the looser blocked-attempt cap (20 / 10s) first so abuse spam cannot flood the LLM.
+        const preBlocked = blockedLimiter.peek(userId);
+        if (!preBlocked.allowed) {
+          throw new HttpError(
+            429,
+            'RATE_LIMITED',
+            `Too many blocked chat attempts. Try again in ${preBlocked.retryAfterSec}s.`,
+            preBlocked.retryAfterSec
+          );
+        }
+
+        // 2. Moderate raw text BEFORE storing, broadcasting, or consuming an allowed-message slot.
+        const mod = await moderateChatMessage(text, llm, 3000);
+        if (!mod.allowed) {
+          blockedLimiter.check(userId);
+          throw new HttpError(422, 'MODERATION_BLOCKED', mod.reason);
+        }
+
+        // 3. Only ALLOWED messages count toward the 5 messages / 10 seconds limit.
+        const rate = await allowedLimiter.check(userId);
         if (!rate.allowed) {
           throw new HttpError(
             429,
@@ -93,12 +114,6 @@ export function createChatRouter({
             `Slow down! You can send up to 5 messages every 10 seconds. Try again in ${rate.retryAfterSec}s.`,
             rate.retryAfterSec
           );
-        }
-
-        // Moderate raw text BEFORE storing or broadcasting.
-        const mod = await moderateChatMessage(text, llm, 3000);
-        if (!mod.allowed) {
-          throw new HttpError(422, 'MODERATION_BLOCKED', mod.reason);
         }
 
         const safeText = escapeHtml(text);

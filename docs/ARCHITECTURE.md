@@ -73,7 +73,7 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 
 - **Single deployable service vs. split frontend/backend:** Serving `client/dist`, `/api/*`, and `/ws` from one Express process eliminates CORS bugs and halves deployment complexity, at the cost of coupling static asset delivery to the Node process (fix at scale: put a CDN in front of `client/dist`).
 - **Computed scoreboard vs. materialized table:** Recomputing `computeScoreboard(balls)` avoids score drift and is easy to unit test, at the cost of reading a cycle's deliveries (~240 rows for T20).
-- **Rate limit before LLM moderation:** Checking the `5 / 10s` chat rate limit *before* calling LLM moderation protects AI quota against abusive spam bursts, with the trade-off that a blocked `422` message also counts as 1 of the 5 slots in that 10-second window.
+- **Two-bucket chat rate limit:** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API.
 - **Plain SQL (`pg`) vs. ORM:** Zero abstraction magic and easy to explain in a walkthrough, with more manual row-mapping code.
 
 ## What Breaks First at 100,000 Fans

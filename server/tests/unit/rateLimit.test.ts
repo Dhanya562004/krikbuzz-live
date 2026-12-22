@@ -29,4 +29,16 @@ describe('SlidingWindowLimiter', () => {
     expect(limiter.check('b', 0).allowed).toBe(true);
     expect(limiter.check('a', 100).allowed).toBe(false);
   });
+
+  it('peek reports remaining/blocked status without consuming a slot', () => {
+    const limiter = new SlidingWindowLimiter(2, 10_000);
+    expect(limiter.peek('u', 0)).toEqual({ allowed: true, retryAfterSec: 0, remaining: 2 });
+    expect(limiter.check('u', 0).allowed).toBe(true);
+    expect(limiter.peek('u', 100)).toEqual({ allowed: true, retryAfterSec: 0, remaining: 1 });
+    expect(limiter.check('u', 200).allowed).toBe(true);
+    const full = limiter.peek('u', 300);
+    expect(full.allowed).toBe(false);
+    expect(full.remaining).toBe(0);
+    expect(full.retryAfterSec).toBeGreaterThanOrEqual(1);
+  });
 });

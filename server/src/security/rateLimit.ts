@@ -17,6 +17,24 @@ export class SlidingWindowLimiter {
     this.windowMs = windowMs;
   }
 
+  peek(key: string, now: number = Date.now()): RateLimitResult {
+    const cutoff = now - this.windowMs;
+    const recent = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);
+    this.hits.set(key, recent);
+
+    if (recent.length >= this.maxRequests) {
+      const oldest = recent[0];
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
+      return { allowed: false, retryAfterSec, remaining: 0 };
+    }
+
+    return {
+      allowed: true,
+      retryAfterSec: 0,
+      remaining: Math.max(0, this.maxRequests - recent.length)
+    };
+  }
+
   check(key: string, now: number = Date.now()): RateLimitResult {
     const cutoff = now - this.windowMs;
     const recent = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);

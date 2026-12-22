@@ -206,4 +206,63 @@ describe('Phase 5 fan chat, moderation & rate limiting', () => {
     expect(sixth.body.error).toBe('RATE_LIMITED');
     expect(Number(sixth.headers['retry-after'])).toBeGreaterThanOrEqual(1);
   });
+
+  it('does not count a blocked (422) message toward the 5 allowed chat slots', async () => {
+    const freshEmail = `p5-fresh-${Date.now()}@example.com`;
+    const su = await request(app).post('/api/auth/signup').send({
+      name: 'Clean After Abuse',
+      email: freshEmail,
+      password: 'Password123!'
+    });
+    const tok = su.body.token as string;
+
+    try {
+      const abused = await request(app)
+        .post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${tok}`)
+        .send({ text: 'f*ck this' });
+      expect(abused.status).toBe(422);
+
+      llmBehavior = 'allow';
+      for (let i = 1; i <= 5; i++) {
+        const ok = await request(app)
+          .post('/api/matches/demo/chat')
+          .set('Authorization', `Bearer ${tok}`)
+          .send({ text: `Clean cheer ${i}` });
+        expect(ok.status).toBe(201);
+      }
+    } finally {
+      await pool.query('DELETE FROM users WHERE email = $1', [freshEmail]);
+    }
+  });
+
+  it('caps blocked abuse attempts at 20 per 10 seconds and returns 429 on the 21st', async () => {
+    const abuserEmail = `p5-abuse-${Date.now()}@example.com`;
+    const su = await request(app).post('/api/auth/signup').send({
+      name: 'Abuse Spammer',
+      email: abuserEmail,
+      password: 'Password123!'
+    });
+    const tok = su.body.token as string;
+
+    try {
+      for (let i = 1; i <= 20; i++) {
+        const blocked = await request(app)
+          .post('/api/matches/demo/chat')
+          .set('Authorization', `Bearer ${tok}`)
+          .send({ text: `f*ck spam ${i}` });
+        expect(blocked.status).toBe(422);
+      }
+
+      const twentyFirst = await request(app)
+        .post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${tok}`)
+        .send({ text: 'f*ck spam 21' });
+      expect(twentyFirst.status).toBe(429);
+      expect(twentyFirst.body.error).toBe('RATE_LIMITED');
+      expect(Number(twentyFirst.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+    } finally {
+      await pool.query('DELETE FROM users WHERE email = $1', [abuserEmail]);
+    }
+  });
 });
