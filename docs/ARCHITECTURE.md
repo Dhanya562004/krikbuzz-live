@@ -54,7 +54,7 @@ flowchart LR
 
 ## File-Size Note
 
-Most source files are well under 300 lines. Two files exceed 320 lines slightly due to inline SQL/intent cases and crease state logic: `server/src/ai/ask.ts` (416 lines) and `server/src/matches/simulator.ts` (341 lines).
+Most source files are well under 300 lines. Three files exceed 320 lines slightly due to inline SQL/intent cases, crease state logic, and chunked WS replay/caching: `server/src/ai/ask.ts` (416 lines), `server/src/realtime/wsHub.ts` (344 lines), and `server/src/matches/simulator.ts` (341 lines).
 
 ## Data Model (PostgreSQL — `db/schema.sql`)
 
@@ -73,7 +73,7 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 
 - **Single deployable service vs. split frontend/backend:** Serving `client/dist`, `/api/*`, and `/ws` from one Express process eliminates CORS bugs and halves deployment complexity, at the cost of coupling static asset delivery to the Node process (fix at scale: put a CDN in front of `client/dist`).
 - **Computed scoreboard vs. materialized table:** Recomputing `computeScoreboard(balls)` avoids score drift and is easy to unit test, at the cost of reading a cycle's deliveries (~240 rows for T20).
-- **Two-bucket chat rate limit:** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API.
+- **Two-bucket chat rate limit (local commit `6e88d16`, pending push to Render):** Only **allowed** messages count toward the `5 / 10s` chat limit (so an accidental `422` never steals a clean message slot). A separate looser `20 / 10s` cap on **blocked** attempts runs before LLM moderation so abuse spam cannot flood the LLM API.
 - **Plain SQL (`pg`) vs. ORM:** Zero abstraction magic and easy to explain in a walkthrough, with more manual row-mapping code.
 
 ## What Breaks First at 100,000 Fans
