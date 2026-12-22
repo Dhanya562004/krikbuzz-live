@@ -82,7 +82,7 @@ Each entry records an ambiguity in the spec, the option picked, why, and the alt
 - **Why:** A genuine fan who hits an accidental `422` still gets their full 5 clean messages per 10s, while repeated abuse spam is still capped so it cannot flood the moderation LLM API or bill.
 - **Alternative:** Single `5 / 10s` limiter before moderation (caused a blocked `422` message to consume a clean message slot).
 
-## 17. Ball retention (keep latest 10 cycles)
-- **Decision:** Every 10 minutes, delete rows from `balls` where `cycle < current_cycle - 9` (and explicitly `cycle < current_cycle`), keeping the 10 most recent cycles. Never delete `predictions`, `over_results`, or the current cycle.
-- **Why:** The demo simulator writes ~1,200 balls/hour forever, causing `GET /balls?since=0` and `WS /ws?since=0` replays to grow unbounded and slow down. Keeping the 10 latest cycles bounds table size (~2,400 rows max), preserves `MAX(seq)` so `seq` never resets, and leaves scoreboard, Ask-the-match, predictions, and leaderboard points completely intact.
-- **Alternative:** Keeping all balls forever (unbounded DB growth) or resetting `seq` per cycle (breaks monotonic `since` replay contract).
+## 17. Ball retention (keep latest 4 cycles)
+- **Decision:** Every 10 minutes, delete rows from `balls` where `cycle < current_cycle - 3` (and explicitly `cycle < current_cycle`), keeping the 4 most recent cycles (~1,000 balls max). Never delete `predictions`, `over_results`, or the current cycle.
+- **Why:** The demo simulator writes ~1,200 balls/hour forever, causing `GET /balls?since=0` and `WS /ws?since=0` replays to grow unbounded and slow down. Keeping the 4 latest cycles bounds replay size to ~1,000 rows for fast cold replays, preserves `MAX(seq)` so `seq` never resets, and leaves scoreboard, Ask-the-match, predictions, and leaderboard points completely intact.
+- **Alternative:** Keeping 10 cycles (~2,400 rows, slower `since=0` replay) or keeping all balls forever (unbounded DB growth).

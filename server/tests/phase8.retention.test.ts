@@ -27,7 +27,7 @@ const config = loadConfig({
   JWT_SECRET: 'test-secret-key-for-phase8-retention-123'
 });
 
-describe('Ball retention (keep latest 10 cycles)', () => {
+describe('Ball retention (keep latest 4 cycles)', () => {
   let pool: Pool;
   let simulator: MatchSimulator;
   let server: http.Server;
@@ -86,9 +86,9 @@ describe('Ball retention (keep latest 10 cycles)', () => {
     }
   });
 
-  it('prunes cycles older than the latest 10, preserves current cycle/seq/leaderboard/ask, and replays from oldest kept ball', async () => {
-    // Insert 12 cycles (1 ball each -> seq 1..12)
-    for (let cycle = 1; cycle <= 12; cycle++) {
+  it('prunes cycles older than the latest 4, preserves current cycle/seq/leaderboard/ask, and replays from oldest kept ball', async () => {
+    // Insert 6 cycles (1 ball each -> seq 1..6)
+    for (let cycle = 1; cycle <= 6; cycle++) {
       await insertNextBall(pool, 'demo', {
         cycle,
         innings: 1,
@@ -97,15 +97,15 @@ describe('Ball retention (keep latest 10 cycles)', () => {
         legal: true,
         batter: 'Aarav Nair',
         bowler: 'Chirag Bansal',
-        runsBat: cycle === 12 ? 4 : 1,
+        runsBat: cycle === 6 ? 4 : 1,
         extras: 0,
         extraType: null,
-        totalRuns: cycle === 12 ? 4 : 1,
+        totalRuns: cycle === 6 ? 4 : 1,
         wicket: false,
         dismissal: null
       });
     }
-    await pool.query('UPDATE matches SET current_cycle = 12 WHERE id = $1', ['demo']);
+    await pool.query('UPDATE matches SET current_cycle = 6 WHERE id = $1', ['demo']);
 
     // Add a scored prediction in cycle 1 (which will have its balls deleted!)
     await pool.query(
@@ -114,23 +114,21 @@ describe('Ball retention (keep latest 10 cycles)', () => {
       [`pred-ret-${Date.now()}`, fanId]
     );
 
-    const deleted = await pruneOldCycleBalls(pool, 'demo', 10);
-    expect(deleted).toBe(2); // cycles 1 and 2 removed; cycles 3..12 kept
+    const deleted = await pruneOldCycleBalls(pool, 'demo', 4);
+    expect(deleted).toBe(2); // cycles 1 and 2 removed; cycles 3..6 kept
 
-    // Next ball must continue at seq 13 (never resets!)
+    // Next ball must continue at seq 7 (never resets!)
     const stepped = await simulator.step(() => 0.5); // 1 run
     expect(stepped).not.toBeNull();
-    expect(stepped!.ball.seq).toBe(13);
-    expect(stepped!.ball.cycle).toBe(12);
+    expect(stepped!.ball.seq).toBe(7);
+    expect(stepped!.ball.cycle).toBe(6);
 
     // HTTP /balls?since=0 starts from oldest kept ball (seq 3) in order, no dupes
     const ballsRes = await request(app).get('/api/matches/demo/balls?since=0');
     expect(ballsRes.status).toBe(200);
-    expect(ballsRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
-    ]);
+    expect(ballsRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([3, 4, 5, 6, 7]);
 
-    // WS reconnect with since=0 replays from oldest kept ball (seq 3..13), no dupes
+    // WS reconnect with since=0 replays from oldest kept ball (seq 3..7), no dupes
     const wsSeqs: number[] = [];
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws?matchId=demo&since=0`);
@@ -142,7 +140,7 @@ describe('Ball retention (keep latest 10 cycles)', () => {
         const msg = JSON.parse(raw.toString()) as { type: string; seq?: number };
         if (msg.type === 'ball' && typeof msg.seq === 'number') {
           wsSeqs.push(msg.seq);
-          if (wsSeqs.length === 11) {
+          if (wsSeqs.length === 5) {
             clearTimeout(timer);
             ws.close();
             resolve();
@@ -150,12 +148,12 @@ describe('Ball retention (keep latest 10 cycles)', () => {
         }
       });
     });
-    expect(wsSeqs).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(wsSeqs).toEqual([3, 4, 5, 6, 7]);
 
     // Scoreboard, leaderboard points, and Ask-the-match still work cleanly
     const sbRes = await request(app).get('/api/matches/demo/scoreboard');
     expect(sbRes.status).toBe(200);
-    expect(sbRes.body.scoreboard.cycle).toBe(12);
+    expect(sbRes.body.scoreboard.cycle).toBe(6);
     expect(sbRes.body.scoreboard.runs).toBe(5);
 
     const lbRes = await request(app).get('/api/matches/demo/leaderboard');
@@ -171,7 +169,7 @@ describe('Ball retention (keep latest 10 cycles)', () => {
     // Never deletes the current cycle even with keepCycles = 0
     await pruneOldCycleBalls(pool, 'demo', 0);
     const currentCheck = await pool.query(
-      'SELECT COUNT(*) AS cnt FROM balls WHERE match_id = $1 AND cycle = 12',
+      'SELECT COUNT(*) AS cnt FROM balls WHERE match_id = $1 AND cycle = 6',
       ['demo']
     );
     expect(Number(currentCheck.rows[0].cnt)).toBe(2);

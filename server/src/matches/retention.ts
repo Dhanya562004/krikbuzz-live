@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 
-export const DEFAULT_KEEP_CYCLES = 10;
+export const DEFAULT_KEEP_CYCLES = 4;
 export const DEFAULT_RETENTION_INTERVAL_MS = 10 * 60 * 1000;
 
 /**
@@ -36,7 +36,7 @@ export async function pruneOldCycleBalls(
 }
 
 /**
- * Starts a periodic retention job (default: every 10 minutes, keep latest 10 cycles).
+ * Starts a periodic retention job (default: every 10 minutes, keep latest 4 cycles).
  * Returns a stop function for graceful shutdown.
  */
 export function startBallRetentionJob(

@@ -115,5 +115,5 @@ Plain-English guide to every file created in Krikbuzz Live, one line per file.
 - `docs/API.md`: Complete REST and WebSocket contract table including exact error codes and message types.
 - `docs/WALKTHROUGH.md`: Plain-English walkthrough answers (reconnect replay sequence diagram, AI grounding pipeline, honest 100k-fan scaling analysis).
 - `README.md`: Final README with local 3-command setup, env vars, test commands, feature status matrix, and honest limitations.
-- `server/src/matches/retention.ts`: Periodic job (every 10 minutes) that deletes `balls` older than the most recent 10 cycles while never deleting the current cycle, predictions, leaderboard points, or `MAX(seq)`.
+- `server/src/matches/retention.ts`: Periodic job (every 10 minutes) that deletes `balls` older than the most recent 4 cycles while never deleting the current cycle, predictions, leaderboard points, or `MAX(seq)`.
 - `server/tests/phase8.retention.test.ts`: Real Postgres + WS test verifying old-cycle pruning, monotonic `seq`, replay from oldest kept ball, preserved leaderboard points, scoreboard/Ask accuracy, and current-cycle safety.
