@@ -98,6 +98,7 @@ export async function generateBallCommentary(
 
     const cleaned = raw.trim().replace(/^["']|["']$/g, '');
     if (!validateCommentaryOutput(cleaned, facts)) {
+      console.warn('[commentary] LLM output failed validation, using template');
       return { text: template, source: 'template' };
     }
 

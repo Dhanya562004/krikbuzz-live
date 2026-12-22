@@ -29,7 +29,9 @@ export class OpenAiCompatClient implements LlmClient {
   private readonly model: string;
 
   constructor(config: Pick<AppConfig, 'llmBaseUrl' | 'llmApiKey' | 'llmModel'>) {
-    this.baseUrl = config.llmBaseUrl.replace(/\/+$/, '');
+    this.baseUrl = config.llmBaseUrl
+      .replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/i, '');
     this.apiKey = config.llmApiKey;
     this.model = config.llmModel;
   }
@@ -67,7 +69,14 @@ export class OpenAiCompatClient implements LlmClient {
       });
 
       if (!res.ok) {
-        throw new Error(`LLM HTTP ${res.status}`);
+        let detail = '';
+        try {
+          const errText = await res.text();
+          detail = errText.replace(/\s+/g, ' ').slice(0, 160);
+        } catch {
+          // Ignore body read error
+        }
+        throw new Error(`LLM HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
       }
 
       const data = (await res.json()) as {
