@@ -49,6 +49,7 @@ function MatchCentre({
   const latestBall = currentCycleBalls.length > 0 ? currentCycleBalls[currentCycleBalls.length - 1] : null;
   const summaryInnings: 1 | 2 | undefined =
     scoreboard?.status === 'innings_break' ? 1 : scoreboard?.innings;
+  const completedOvers = scoreboard ? Math.floor(scoreboard.legalBalls / 6) : 0;
 
   return (
     <div className="stack">
@@ -92,9 +93,14 @@ function MatchCentre({
 
       <LeaderboardPanel matchId={match.id} liveLeaderboard={liveLeaderboard} />
 
-      <AskMatchPanel matchId={match.id} />
+      <AskMatchPanel matchId={match.id} scoreboard={scoreboard} />
 
-      <SummaryPanel matchId={match.id} innings={summaryInnings} />
+      <SummaryPanel
+        matchId={match.id}
+        cycle={scoreboard?.cycle}
+        innings={summaryInnings}
+        completedOvers={completedOvers}
+      />
 
       <ChatPanel
         matchId={match.id}
