@@ -10,6 +10,39 @@ const EXAMPLE_QUESTIONS = [
   'Who will win?'
 ];
 
+export interface AskSubmitHandlers {
+  fetchAnswer: (matchId: string, question: string) => Promise<string>;
+  setLoading: (loading: boolean) => void;
+  setError: (error: string | null) => void;
+  setLastAsked: (question: string) => void;
+  setAnswer: (answer: string | null) => void;
+  setQuestion: (question: string) => void;
+}
+
+export async function submitAskQuestion(
+  matchId: string,
+  rawQuestion: string,
+  handlers: AskSubmitHandlers
+): Promise<boolean> {
+  const trimmed = rawQuestion.trim();
+  if (!trimmed) return false;
+  handlers.setLoading(true);
+  handlers.setError(null);
+  handlers.setLastAsked(trimmed);
+  handlers.setAnswer(null);
+  try {
+    const nextAnswer = await handlers.fetchAnswer(matchId, trimmed);
+    handlers.setAnswer(nextAnswer);
+    handlers.setQuestion('');
+    return true;
+  } catch (err) {
+    handlers.setError(err instanceof Error ? err.message : 'Could not ask the match.');
+    return false;
+  } finally {
+    handlers.setLoading(false);
+  }
+}
+
 export function AskMatchPanel({ matchId }: { matchId: string }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
@@ -18,26 +51,23 @@ export function AskMatchPanel({ matchId }: { matchId: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const ask = async (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    setLoading(true);
-    setError(null);
-    setLastAsked(trimmed);
-    setAnswer(null);
-    try {
-      const data = await apiFetch<{ answer: string }>(
-        `/api/matches/${encodeURIComponent(matchId)}/ask`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ question: trimmed })
-        }
-      );
-      setAnswer(data.answer);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not ask the match.');
-    } finally {
-      setLoading(false);
-    }
+    await submitAskQuestion(matchId, raw, {
+      fetchAnswer: async (id, q) => {
+        const data = await apiFetch<{ answer: string }>(
+          `/api/matches/${encodeURIComponent(id)}/ask`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ question: q })
+          }
+        );
+        return data.answer;
+      },
+      setLoading,
+      setError,
+      setLastAsked,
+      setAnswer,
+      setQuestion
+    });
   };
 
   const onSubmit = (e: React.FormEvent) => {
