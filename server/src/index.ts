@@ -5,6 +5,7 @@ import { createApp } from './app';
 import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
 import { applySchema, createPool, seedDemoMatch } from './db';
+import { startBallRetentionJob } from './matches/retention';
 import { MatchSimulator } from './matches/simulator';
 import { wirePredictionScoring } from './predictions/routes';
 import { MatchWsHub, wireSimulatorToBroadcaster } from './realtime/wsHub';
@@ -45,11 +46,13 @@ async function main(): Promise<void> {
   wirePredictionScoring(simulator, pool, broadcaster);
   wireCommentaryQueue(simulator, commentaryQueue);
 
+  let stopRetention: () => void = () => {};
   server.listen(config.port, () => {
     console.log(
       `[krikbuzz] listening on http://localhost:${config.port} (${config.nodeEnv}, realtime=${adapters.mode})`
     );
     simulator.start();
+    stopRetention = startBallRetentionJob(pool, 'demo');
   });
 
   let shuttingDown = false;
@@ -57,6 +60,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[krikbuzz] ${signal} received, shutting down...`);
+    stopRetention();
     simulator.stop();
     void wsHub
       .close()

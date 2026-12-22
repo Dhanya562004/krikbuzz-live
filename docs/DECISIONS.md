@@ -81,3 +81,8 @@ Each entry records an ambiguity in the spec, the option picked, why, and the alt
 - **Decision:** Count **only allowed messages** toward the `5 / 10s` per-user limit (`429` + `Retry-After` on the 6th allowed message). Blocked (`422`) messages do **not** consume those 5 slots. Track blocked attempts in a separate, looser `20 / 10s` per-user cap (`429` + `Retry-After` on the 21st blocked attempt), checked *before* calling the moderation LLM.
 - **Why:** A genuine fan who hits an accidental `422` still gets their full 5 clean messages per 10s, while repeated abuse spam is still capped so it cannot flood the moderation LLM API or bill.
 - **Alternative:** Single `5 / 10s` limiter before moderation (caused a blocked `422` message to consume a clean message slot).
+
+## 17. Ball retention (keep latest 10 cycles)
+- **Decision:** Every 10 minutes, delete rows from `balls` where `cycle < current_cycle - 9` (and explicitly `cycle < current_cycle`), keeping the 10 most recent cycles. Never delete `predictions`, `over_results`, or the current cycle.
+- **Why:** The demo simulator writes ~1,200 balls/hour forever, causing `GET /balls?since=0` and `WS /ws?since=0` replays to grow unbounded and slow down. Keeping the 10 latest cycles bounds table size (~2,400 rows max), preserves `MAX(seq)` so `seq` never resets, and leaves scoreboard, Ask-the-match, predictions, and leaderboard points completely intact.
+- **Alternative:** Keeping all balls forever (unbounded DB growth) or resetting `seq` per cycle (breaks monotonic `since` replay contract).
