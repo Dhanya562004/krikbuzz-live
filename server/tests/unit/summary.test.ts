@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CircuitBreaker, LlmClient } from '../../src/ai/llmClient';
-import { buildInningsSummary, computeInningsSummaryStats } from '../../src/ai/summary';
+import {
+  buildInningsSummary,
+  computeInningsSummaryStats,
+  formatOrdinal
+} from '../../src/ai/summary';
 import { Ball, MatchSummary } from '../../src/types';
 
 const demoMatch: MatchSummary = {
@@ -63,8 +67,29 @@ describe('innings summary grounding', () => {
     const withData = await buildInningsSummary(sampleBalls, demoMatch, null);
     expect(withData.highlights).toHaveLength(3);
     expect(withData.highlights[0]).toContain('Aarav Nair');
-    expect(withData.highlights[1]).toContain('Over 1');
+    expect(withData.highlights[1]).toContain('1st over');
     expect(withData.highlights[2]).toContain('Varun Krishnan');
+  });
+
+  it('formats ordinal overs for humans without changing API overDisplay value', async () => {
+    expect(formatOrdinal(1)).toBe('1st');
+    expect(formatOrdinal(2)).toBe('2nd');
+    expect(formatOrdinal(3)).toBe('3rd');
+    expect(formatOrdinal(4)).toBe('4th');
+    expect(formatOrdinal(7)).toBe('7th');
+    expect(formatOrdinal(11)).toBe('11th');
+    expect(formatOrdinal(12)).toBe('12th');
+    expect(formatOrdinal(13)).toBe('13th');
+    expect(formatOrdinal(21)).toBe('21st');
+
+    // Over index 6 -> human-facing "7th over", while API field stats.bestOver.overDisplay stays 7.
+    const over6Balls: Ball[] = [
+      makeBall(10, 6, 1, { batter: 'Vikram Shetty', runsBat: 6, totalRuns: 6 }),
+      makeBall(11, 6, 2, { batter: 'Vikram Shetty', runsBat: 6, totalRuns: 6 })
+    ];
+    const summary = await buildInningsSummary(over6Balls, demoMatch, null, 1);
+    expect(summary.stats.bestOver).toEqual({ overDisplay: 7, runs: 12 });
+    expect(summary.highlights[1]).toContain('7th over yielded 12 runs');
   });
 
   it('rejects hallucinated numbers from LLM and falls back to template', async () => {

@@ -104,13 +104,29 @@ export function computeInningsSummaryStats(
   };
 }
 
+export function formatOrdinal(n: number): string {
+  const abs = Math.abs(Math.floor(n));
+  const mod100 = abs % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (abs % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
 export function buildTemplateHighlights(stats: InningsSummaryStats): [string, string, string] {
   const h1 = stats.topScorer
     ? `Top scorer: ${stats.topScorer.batter} with ${stats.topScorer.runs} runs off ${stats.topScorer.balls} balls.`
     : `No batter has faced a ball yet in innings ${stats.innings} (0 runs).`;
 
   const h2 = stats.bestOver
-    ? `Best over: Over ${stats.bestOver.overDisplay} yielded ${stats.bestOver.runs} runs (${stats.fours} fours, ${stats.sixes} sixes total).`
+    ? `Best over: ${formatOrdinal(stats.bestOver.overDisplay)} over yielded ${stats.bestOver.runs} runs (${stats.fours} fours, ${stats.sixes} sixes total).`
     : `No overs bowled yet in innings ${stats.innings} (0 overs).`;
 
   const h3 = stats.topBowler
@@ -165,7 +181,7 @@ export async function buildInningsSummary(
         {
           role: 'system',
           content:
-            'Write EXACTLY 3 concise cricket innings highlights (top scorer, best over, key wickets) using ONLY the provided JSON stats. Every number must appear in the JSON stats. Return ONLY JSON: {"highlights":["...","...","..."]}'
+            'Write EXACTLY 3 concise cricket innings highlights (top scorer, best over using ordinal wording like "7th over", key wickets) using ONLY the provided JSON stats. Every number must appear in the JSON stats. Return ONLY JSON: {"highlights":["...","...","..."]}'
         },
         {
           role: 'user',
