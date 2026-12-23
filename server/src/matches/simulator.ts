@@ -217,14 +217,18 @@ interface CachedCycleState {
   crease: CreaseState;
 }
 
+export const DEFAULT_AUTO_RESUME_MS = 5 * 60 * 1000;
+
 export class MatchSimulator {
   private readonly pool: Pool;
   private readonly matchId: string;
   private readonly intervalMs: number;
   private readonly cyclePauseMs: number;
   private readonly lock: SimulatorLock;
+  private readonly autoResumeMs: number;
   private readonly listeners = new Set<BallEventListener>();
   private timer: NodeJS.Timeout | null = null;
+  private autoResumeTimer: NodeJS.Timeout | null = null;
   private ticking = false;
   private running = false;
   private completedAtMs: number | null = null;
@@ -235,13 +239,15 @@ export class MatchSimulator {
     matchId: string = 'demo',
     intervalMs: number = 3000,
     cyclePauseMs: number = 6000,
-    lock: SimulatorLock = new AlwaysLeaderLock()
+    lock: SimulatorLock = new AlwaysLeaderLock(),
+    autoResumeMs: number = DEFAULT_AUTO_RESUME_MS
   ) {
     this.pool = pool;
     this.matchId = matchId;
     this.intervalMs = intervalMs;
     this.cyclePauseMs = cyclePauseMs;
     this.lock = lock;
+    this.autoResumeMs = autoResumeMs;
   }
 
   onBall(listener: BallEventListener): () => void {
@@ -254,6 +260,10 @@ export class MatchSimulator {
   }
 
   start(): void {
+    if (this.autoResumeTimer) {
+      clearTimeout(this.autoResumeTimer);
+      this.autoResumeTimer = null;
+    }
     if (this.running) return;
     this.running = true;
     this.timer = setInterval(() => {
@@ -263,11 +273,27 @@ export class MatchSimulator {
     console.log(`[simulator] started for "${this.matchId}" every ${this.intervalMs}ms`);
   }
 
-  stop(): void {
+  stop(scheduleAutoResume: boolean = true): void {
     this.running = false;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (this.autoResumeTimer) {
+      clearTimeout(this.autoResumeTimer);
+      this.autoResumeTimer = null;
+    }
+    if (scheduleAutoResume && this.autoResumeMs > 0) {
+      this.autoResumeTimer = setTimeout(() => {
+        this.autoResumeTimer = null;
+        if (!this.running) {
+          console.log(
+            `[simulator] auto-resuming "${this.matchId}" after ${Math.round(this.autoResumeMs / 1000)}s`
+          );
+          this.start();
+        }
+      }, this.autoResumeMs);
+      this.autoResumeTimer.unref?.();
     }
     void this.lock.release();
     console.log(`[simulator] stopped for "${this.matchId}"`);

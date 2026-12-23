@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { generateNextBallDraft, rollDeliveryOutcome } from '../../src/matches/simulator';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Pool } from 'pg';
+import {
+  DEFAULT_AUTO_RESUME_MS,
+  generateNextBallDraft,
+  MatchSimulator,
+  rollDeliveryOutcome
+} from '../../src/matches/simulator';
 import { Ball, MatchSummary } from '../../src/types';
 
 const demoMatch: MatchSummary = {
@@ -109,5 +115,46 @@ describe('generateNextBallDraft', () => {
       makeBall(8, 0, 2, { innings: 2, runsBat: 4, totalRuns: 4 })
     ];
     expect(generateNextBallDraft(balls, shortMatch, () => 0.1)).toBeNull();
+  });
+});
+
+describe('MatchSimulator auto-resume safety', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('automatically restarts 5 minutes after stop(), cancels on manual start(), and skips on stop(false)', () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const fakePool = { query: vi.fn() } as unknown as Pool;
+    const sim = new MatchSimulator(fakePool, 'demo', 3000, 6000);
+
+    sim.start();
+    expect(sim.isRunning()).toBe(true);
+
+    // Default stop() schedules auto-resume after DEFAULT_AUTO_RESUME_MS (5 minutes).
+    sim.stop();
+    expect(sim.isRunning()).toBe(false);
+
+    vi.advanceTimersByTime(DEFAULT_AUTO_RESUME_MS - 1);
+    expect(sim.isRunning()).toBe(false);
+
+    vi.advanceTimersByTime(1);
+    expect(sim.isRunning()).toBe(true);
+
+    // Manual start() cancels a pending auto-resume cleanly.
+    sim.stop();
+    expect(sim.isRunning()).toBe(false);
+    sim.start();
+    expect(sim.isRunning()).toBe(true);
+    vi.advanceTimersByTime(DEFAULT_AUTO_RESUME_MS);
+    expect(sim.isRunning()).toBe(true);
+
+    // Shutdown path stop(false) does NOT schedule auto-resume.
+    sim.stop(false);
+    expect(sim.isRunning()).toBe(false);
+    vi.advanceTimersByTime(DEFAULT_AUTO_RESUME_MS * 2);
+    expect(sim.isRunning()).toBe(false);
   });
 });

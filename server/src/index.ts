@@ -91,7 +91,7 @@ async function main(): Promise<void> {
     console.log(`[krikbuzz] ${signal} received, shutting down...`);
     stopMetrics();
     stopRetention();
-    simulator.stop();
+    simulator.stop(false);
     void wsHub
       .close()
       .then(() => adapters.close())
