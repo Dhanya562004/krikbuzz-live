@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LlmClient } from '../../src/ai/llmClient';
 import {
   checkLocalModeration,
@@ -22,19 +22,32 @@ describe('escapeHtml', () => {
 });
 
 describe('checkLocalModeration', () => {
-  it('allows normal cricket banter', () => {
+  it('allows normal cricket banter and complaints', () => {
     expect(checkLocalModeration('What a cover drive!').allowed).toBe(true);
     expect(checkLocalModeration('Terrible bowling that over').allowed).toBe(true);
+    expect(checkLocalModeration('that was a terrible shot').allowed).toBe(true);
+    expect(checkLocalModeration('what a useless shot').allowed).toBe(true);
+    expect(checkLocalModeration('you are playing great').allowed).toBe(true);
+    expect(checkLocalModeration('this batter will die out there in this heat').allowed).toBe(true);
+    expect(checkLocalModeration("don't leave now, great match").allowed).toBe(true);
+    expect(checkLocalModeration('that shot does not belong in T20').allowed).toBe(true);
+    expect(checkLocalModeration('you are useless at predictions lol').allowed).toBe(true);
+    expect(checkLocalModeration('our bowling is pathetic').allowed).toBe(true);
     expect(checkLocalModeration('Go Comets!! 6 more runs please').allowed).toBe(true);
   });
 
-  it('blocks direct abuse, slurs, threats, and obfuscations', () => {
+  it('blocks direct abuse, slurs, threats, obfuscations, and personal harassment', () => {
     expect(checkLocalModeration('you are a fucking idiot').allowed).toBe(false);
     expect(checkLocalModeration('f*ck this team').allowed).toBe(false);
     expect(checkLocalModeration('f u c k you').allowed).toBe(false);
     expect(checkLocalModeration('what a sh1t shot').allowed).toBe(false);
     expect(checkLocalModeration('go and die').allowed).toBe(false);
     expect(checkLocalModeration('k1ll yourself').allowed).toBe(false);
+    expect(checkLocalModeration('you are worthless and everyone here wishes you would leave').allowed).toBe(false);
+    expect(checkLocalModeration("you're completely useless").allowed).toBe(false);
+    expect(checkLocalModeration('you are useless at life').allowed).toBe(false);
+    expect(checkLocalModeration('nobody wants you here').allowed).toBe(false);
+    expect(checkLocalModeration("you don't belong here").allowed).toBe(false);
   });
 });
 
@@ -76,5 +89,38 @@ describe('moderateChatMessage with LLM', () => {
     const res = await moderateChatMessage('Close LBW shout!', badJsonLlm, 3000);
     expect(res.allowed).toBe(true);
     expect(res.source).toBe('fallback');
+  });
+
+  it('logs one safe decision line including skip reason when LLM is paused or unconfigured', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await moderateChatMessage('great shot', null, 3000);
+      expect(logSpy).toHaveBeenCalledWith(
+        '[moderation] allowed by local (llm skipped: not configured)'
+      );
+
+      const pausedLlm: LlmClient = {
+        isConfigured: () => true,
+        canCall: () => false,
+        complete: async () => {
+          throw new Error('should not call');
+        }
+      };
+      const res = await moderateChatMessage('great shot', pausedLlm, 3000);
+      expect(res).toEqual({ allowed: true, reason: 'ok', source: 'local' });
+      expect(logSpy).toHaveBeenCalledWith(
+        '[moderation] allowed by local (llm skipped: budget paused)'
+      );
+
+      const llmAllow = mockLlm(async () => '{"allowed":true,"reason":"ok"}');
+      await moderateChatMessage('nice yorker', llmAllow, 3000);
+      expect(logSpy).toHaveBeenCalledWith('[moderation] allowed by llm');
+
+      const llmBlock = mockLlm(async () => '{"allowed":false,"reason":"Harassment"}');
+      await moderateChatMessage('subtle insult', llmBlock, 3000);
+      expect(logSpy).toHaveBeenCalledWith('[moderation] blocked by llm');
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });

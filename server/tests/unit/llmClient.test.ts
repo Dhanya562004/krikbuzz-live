@@ -405,15 +405,17 @@ describe('LLM budget tracking, reserve, notable-only, and 429 pause/resume', () 
     // Advance 90s -> resumes and logs once.
     now += 90_000;
     expect(client.canCall('high')).toBe(true);
-    expect(logSpy).toHaveBeenCalledWith('llm budget: resumed');
-    expect(logSpy).toHaveBeenCalledTimes(1);
+    const resumeLogs = logSpy.mock.calls.map((c) => String(c[0])).filter((l) => l === 'llm budget: resumed');
+    expect(resumeLogs).toHaveLength(1);
+    expect(logSpy).toHaveBeenCalledWith('[moderation] allowed by local (llm skipped: budget paused)');
 
     const resumedAsk = await classifyIntent('who is the top scorer?', client, new CircuitBreaker());
     expect(resumedAsk.intent).toBe('top_scorer');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     // Repeated checks do not emit duplicate resume logs.
     expect(client.canCall('high')).toBe(true);
-    expect(logSpy).toHaveBeenCalledTimes(1);
+    const resumeLogsAfter = logSpy.mock.calls.map((c) => String(c[0])).filter((l) => l === 'llm budget: resumed');
+    expect(resumeLogsAfter).toHaveLength(1);
   });
 
   it('expires stale remainingRequests after 20m, logs reserve pause/resume once, and does not advance 15s gap when skipped', async () => {

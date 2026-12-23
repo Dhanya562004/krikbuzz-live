@@ -19,6 +19,7 @@ const EnvSchema = z.object({
   LLM_BASE_URL: z.string().default(''),
   LLM_API_KEY: z.string().default(''),
   LLM_MODEL: z.string().default(''),
+  LLM_MODERATION_MODEL: z.string().default(''),
   REDIS_URL: z.string().default('')
 });
 
@@ -36,6 +37,7 @@ export interface AppConfig {
   llmBaseUrl: string;
   llmApiKey: string;
   llmModel: string;
+  llmModerationModel: string;
   redisUrl: string;
 }
 
@@ -60,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     llmBaseUrl: parsed.LLM_BASE_URL.replace(/\/+$/, ''),
     llmApiKey: parsed.LLM_API_KEY,
     llmModel: parsed.LLM_MODEL,
+    llmModerationModel: parsed.LLM_MODERATION_MODEL,
     redisUrl: parsed.REDIS_URL
   };
 }
