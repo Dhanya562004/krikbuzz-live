@@ -305,6 +305,17 @@ body {
   border: 1px solid var(--border);
 }
 
+.last-completed-box {
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.last-completed-box h4 {
+  margin: 0 0 0.15rem;
+  font-size: 0.92rem;
+}
+
 .match-list {
   list-style: none;
   padding: 0;

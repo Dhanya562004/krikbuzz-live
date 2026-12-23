@@ -6,10 +6,15 @@ import {
   submitAskQuestion
 } from '../../../client/src/components/AskMatchPanel';
 import {
+  formatLastCompletedHeader,
   formatSummaryContext,
+  getCompletedInningsToFetch,
   getSummaryRefreshKey,
+  readLastCompletedSummary,
+  shouldAcceptLastCompleted,
   shouldAcceptSummary,
-  SummaryResponse
+  SummaryResponse,
+  writeLastCompletedSummary
 } from '../../../client/src/components/SummaryPanel';
 import { Scoreboard } from '../../../client/src/types';
 
@@ -83,6 +88,106 @@ describe('SummaryPanel freshness & stale-response guards', () => {
 
   it('formats summary context label cleanly', () => {
     expect(formatSummaryContext(makeSummary())).toBe('Cycle 10 · Innings 1 · Overs 4.1');
+  });
+
+  it('keeps and persists Last completed innings across rollover and reload until next innings ends', () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      }
+    };
+
+    const inn1Done = makeSummary({
+      cycle: 10,
+      innings: 1,
+      stats: { team: 'Deccan Comets', runs: 145, wickets: 6, overs: '20.0' },
+      highlights: ['Top scorer line', 'Best over line', 'Wickets line']
+    });
+    const inn2Done = makeSummary({
+      cycle: 10,
+      innings: 2,
+      stats: { team: 'Coastal Mavericks', runs: 146, wickets: 4, overs: '18.3' },
+      highlights: ['Chase top scorer', 'Chase best over', 'Chase wickets']
+    });
+    const oldCycleInn2 = makeSummary({
+      cycle: 9,
+      innings: 2,
+      stats: { team: 'Coastal Mavericks', runs: 120, wickets: 10, overs: '17.1' }
+    });
+
+    // Save after innings 1 ends and simulate reload via fakeStorage.
+    writeLastCompletedSummary('demo', inn1Done, fakeStorage);
+    const reloaded = readLastCompletedSummary('demo', fakeStorage);
+    expect(reloaded).toEqual(inn1Done);
+    expect(formatLastCompletedHeader(reloaded!)).toBe(
+      'Cycle 10 · Innings 1 · Deccan Comets 145/6 (20.0 ov)'
+    );
+
+    // Older summary cannot overwrite; newer innings 2 replaces it.
+    expect(shouldAcceptLastCompleted(reloaded, oldCycleInn2)).toBe(false);
+    expect(shouldAcceptLastCompleted(reloaded, inn1Done)).toBe(false);
+    expect(shouldAcceptLastCompleted(reloaded, inn2Done)).toBe(true);
+
+    // Reload recovery: knows which completed innings to fetch when localStorage is empty.
+    expect(getCompletedInningsToFetch(10, 1, 'live', null)).toBeNull();
+    expect(getCompletedInningsToFetch(10, 1, 'innings_break', null)).toBe(1);
+    expect(getCompletedInningsToFetch(10, 2, 'live', null)).toBe(1);
+    expect(getCompletedInningsToFetch(10, 2, 'live', inn1Done)).toBeNull();
+    expect(getCompletedInningsToFetch(10, 2, 'completed', inn1Done)).toBe(2);
+    expect(getCompletedInningsToFetch(10, 2, 'completed', inn2Done)).toBeNull();
+    // During next cycle innings 1, keeps previous cycle innings 2 visible.
+    expect(getCompletedInningsToFetch(11, 1, 'live', inn2Done)).toBeNull();
+  });
+
+  it('fetches and replaces saved localStorage summary when it is older than the latest finished innings', () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      }
+    };
+
+    const olderCycleSummary = makeSummary({
+      cycle: 9,
+      innings: 2,
+      stats: { team: 'Coastal Mavericks', runs: 130, wickets: 8, overs: '20.0' },
+      highlights: ['Old h1', 'Old h2', 'Old h3']
+    });
+    const newerInn1Summary = makeSummary({
+      cycle: 10,
+      innings: 1,
+      stats: { team: 'Deccan Comets', runs: 155, wickets: 5, overs: '20.0' },
+      highlights: ['New h1', 'New h2', 'New h3']
+    });
+    const newerInn2Summary = makeSummary({
+      cycle: 10,
+      innings: 2,
+      stats: { team: 'Coastal Mavericks', runs: 156, wickets: 4, overs: '19.1' },
+      highlights: ['Final h1', 'Final h2', 'Final h3']
+    });
+
+    // localStorage is NOT empty — it has cycle 9 innings 2.
+    writeLastCompletedSummary('demo', olderCycleSummary, fakeStorage);
+    const savedBefore = readLastCompletedSummary('demo', fakeStorage);
+    expect(savedBefore).toEqual(olderCycleSummary);
+
+    // Match is now in cycle 10 innings 2 (so cycle 10 innings 1 is the latest finished innings).
+    expect(getCompletedInningsToFetch(10, 2, 'live', savedBefore)).toBe(1);
+    expect(shouldAcceptLastCompleted(savedBefore, newerInn1Summary)).toBe(true);
+    writeLastCompletedSummary('demo', newerInn1Summary, fakeStorage);
+    expect(readLastCompletedSummary('demo', fakeStorage)).toEqual(newerInn1Summary);
+
+    // Also works when cycle 10 innings 1 is saved and match completes (cycle 10 innings 2).
+    expect(getCompletedInningsToFetch(10, 2, 'completed', newerInn1Summary)).toBe(2);
+    expect(shouldAcceptLastCompleted(newerInn1Summary, newerInn2Summary)).toBe(true);
+    writeLastCompletedSummary('demo', newerInn2Summary, fakeStorage);
+    expect(readLastCompletedSummary('demo', fakeStorage)).toEqual(newerInn2Summary);
+
+    // Also works during innings_break of cycle 10 when localStorage only has cycle 9.
+    expect(getCompletedInningsToFetch(10, 1, 'innings_break', olderCycleSummary)).toBe(1);
   });
 });
 
