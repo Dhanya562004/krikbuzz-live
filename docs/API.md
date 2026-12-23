@@ -333,7 +333,7 @@ Errors: `400 INVALID_INNINGS`, `404 MATCH_NOT_FOUND`.
 ### `POST /api/matches/:id/simulate` — `200` (Bearer `admin` only)
 Request: `{ "action": "start" | "stop" | "reset" | "step" }`.
 
-- `action: "start"` / `"stop"`:
+- `action: "start"` / `"stop"` (note: `"stop"` automatically restarts the simulator after **5 minutes** — see `docs/DECISIONS.md` #20):
 ```json
 {
   "action": "start",

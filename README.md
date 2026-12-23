@@ -1,17 +1,46 @@
+<div align="center">
+
 # Krikbuzz Live
 
-A real-time cricket match centre built for a solo 5-day hackathon round.
+**Real-time cricket match centre — built for a solo 5-day hackathon round.**
 
-- **Single deployable service:** Express + `ws` serves the built React app (`client/dist`), REST API (`/api/*`), and WebSocket hub (`/ws`) from one URL and port.
-- **Database:** PostgreSQL with plain SQL (`pg`, no ORM). Schema in [`db/schema.sql`](db/schema.sql) is applied idempotently on every boot.
-- **Optional scaling layer:** When `REDIS_URL` is set, Redis powers pub/sub fan-out, a distributed simulator leader lock, and a shared chat rate limiter. Without `REDIS_URL`, the server runs seamlessly in single-instance mode.
+[![Live Demo](https://img.shields.io/badge/live-krikbuzz--live--hhv8.onrender.com-22c55e?style=flat-square)](https://krikbuzz-live-hhv8.onrender.com)
+[![Node 20](https://img.shields.io/badge/node-20-339933?style=flat-square&logo=node.js&logoColor=white)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white)](server/tsconfig.json)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-plain%20SQL-4169e1?style=flat-square&logo=postgresql&logoColor=white)](db/schema.sql)
+[![Tests](https://img.shields.io/badge/tests-131%20passing%20(21%20files)-16a34a?style=flat-square)](#run-tests--load-tests)
 
-## Live Deployment
+[Live App](https://krikbuzz-live-hhv8.onrender.com) · [Architecture](docs/ARCHITECTURE.md) · [API Contract](docs/API.md) · [Decisions](docs/DECISIONS.md) · [Walkthrough](docs/WALKTHROUGH.md)
 
-- **Live URL:** https://krikbuzz-live-hhv8.onrender.com
-- **Test logins:**
-  - **Fan account:** Sign up directly on the site (or `POST /api/auth/signup` with `{ email, password, name }`). Signups always receive role `"fan"`.
-  - **Admin account:** Configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables. Default local dev email in `.env.example` is `admin@krikbuzz.live`. **The production admin password is set on the server** (Render Environment Variables) and is never committed to git.
+</div>
+
+---
+
+## What It Is
+
+**Krikbuzz Live** streams a continuous simulated T20 cricket match (`demo`) in real time from a **single deployable Node 20 service** — Express + `ws` serves the built React PWA (`client/dist`), REST API (`/api/*`), and native WebSocket hub (`/ws`) from one URL and port.
+
+- **Gapless live feed:** Every ball gets a strictly increasing `seq` in PostgreSQL (`SELECT ... FOR UPDATE`), commits **before** broadcasting, and replays cleanly on reconnect with a buffer-then-flush WebSocket hub.
+- **Computed scoreboard + O(1) cache:** Pure `computeScoreboard(balls)` is the source of truth; an in-memory incremental cache (`applyBallToScoreboard`) and compact `331–333 B` WebSocket frames keep fan-out fast on Render Free (0.1 vCPU).
+- **Predictions & leaderboard:** Next-over run-bucket predictions (`0-5`, `6-10`, `11+`), transactional locking, Postgres `UNIQUE` constraints, idempotent scoring (`10 / 3 / 0`), and live leaderboard pushes.
+- **Fan chat & moderation:** Two-bucket sliding-window rate limit (`5` allowed / `20` blocked per `10s`), HTML escaping, fast local abuse checks, and an isolated moderation LLM model (`LLM_MODERATION_MODEL`).
+- **Grounded AI & summaries:** Whitelisted-intent Ask-the-Match, event/player/number-checked hybrid commentary (`AI` / `Template`), and auto-built cached 3-highlight innings summaries with a persistent **"Last completed innings"** box.
+- **Optional scaling layer:** Set `REDIS_URL` to enable Redis Pub/Sub, distributed simulator leader lock, and a shared chat rate limiter. Runs seamlessly without Redis in single-instance mode.
+
+---
+
+## Live Deployment & Test Logins
+
+- **Live URL:** **https://krikbuzz-live-hhv8.onrender.com**
+- **Fan account:** Sign up directly on the site (or `POST /api/auth/signup` with `{ email, password, name }`). Signups always receive role `"fan"`.
+- **Admin account (demo-only login):**
+  - Email: `admin@example.com`
+- **Admin account (demo-only login):**
+  - Email: `admin@example.com`
+  - Password: Provided separately for evaluation; not stored in this public repository.
+  - *(Note: if an admin stops the simulator via `POST /api/matches/demo/simulate`, it automatically restarts after **5 minutes** so the demo match never stays stuck.)*
+
+---
 
 ## Run Locally in 3 Commands
 
@@ -21,9 +50,11 @@ cp .env.example .env   # then set a strong random JWT_SECRET
 npm install && npm run build && npm start
 ```
 
-> **Note:** `docker-compose.yml` maps PostgreSQL to host port `5433` (`5433:5432`) so it does not collide with an existing local Windows PostgreSQL service on port `5432`.
+> **Windows note:** `docker-compose.yml` maps PostgreSQL to host port `5433` (`5433:5432`) so it does not collide with an existing local PostgreSQL service on port `5432`.
 
-Open `http://localhost:3000`.
+Open **http://localhost:3000**.
+
+---
 
 ## Environment Variables (`.env.example`)
 
@@ -43,26 +74,32 @@ Copy [`.env.example`](.env.example) to `.env` for local runs. All values in `.en
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_MODERATION_MODEL` | OpenAI-compatible LLM API (Gemini / Groq / OpenRouter); optional separate moderation model (`qwen/qwen3.8-27b`) keeps its own quota; leave `LLM_API_KEY` blank for deterministic fallbacks |
 | `REDIS_URL` | Optional Redis URL (enables pub/sub, sim lock, and shared chat limiter) |
 
+---
+
 ## Run Tests & Load Tests
 
 ```bash
-npm test                                                                     # Full unit + Postgres + WS test suite (21 files, 130 tests)
+npm test                                                                     # Full unit + Postgres + WS suite (21 files, 131 tests)
 npm run test:unit                                                            # DB-free unit tests only
 npx tsx scripts/loadtest.ts https://krikbuzz-live-hhv8.onrender.com demo 50  # 50-client WS fan-out benchmark
 npx tsx scripts/reconnect-test.ts https://krikbuzz-live-hhv8.onrender.com    # Hard-drop disconnect + replay gap/dupe check
 ```
 
+---
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Client["React PWA Client"] -- "REST + WS /ws" --> App["Express + ws (Node 20)"]
-  App --> PG["PostgreSQL"]
+  Client["React PWA Client (client/dist)"] -- "REST + WS /ws" --> App["Express + ws (Node 20)"]
+  App --> PG["PostgreSQL (plain SQL)"]
   App -. "optional REDIS_URL" .-> Redis["Redis Pub/Sub + Lock"]
   App -. "optional LLM_API_KEY" .-> LLM["OpenAI-compatible LLM"]
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram, data model, and scaling trade-offs (including what breaks first at 100,000 fans).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full diagram, data model, trade-offs, and what breaks first at 100,000 fans.
+
+---
 
 ## Feature Status (Truth-Checked — 2026-12-23)
 
@@ -71,7 +108,7 @@ Numbering matches the problem spec (`M1` auth, `M2` live feed and scoreboard, `M
 | ID | Feature | Status | Proof (file / test / command / date) | Honest Limitation |
 |----|---------|--------|--------------------------------------|-------------------|
 | M1 | Auth (JWT signup/login, DB roles, admin seed, auth rate limit) | **done** | `server/tests/phase1.contract.test.ts` (`11/11`); live contract burst (`2026-12-22`, `14/14` passed): `signup` `201` (ignores `role: "admin"`), `login` `200`/`401 INVALID_CREDENTIALS`, `simulate` `401`/`403`; live manual verification (`2026-12-23`): signup and admin `POST /simulate` returned `200`. | Auth brute-force rate limiter (`20 / 15 min` per IP) is in memory only (not shared across multiple instances). |
-| M2 | Live feed and scoreboard (match array, 3s T20 simulator, cycles, restart resume, pure `computeScoreboard` + O(1) cache) | **done** | `server/tests/phase2.contract.test.ts` (`6/6`), `server/tests/unit/simulator.test.ts` (`6/6`), `server/tests/unit/scoreboard.test.ts` (`8/8`, incl. full 2-innings parity); live `GET /api/matches` top-level array, restart resume (`4895 -> 4896`, `gaps: []`), and exact-`lastSeq` parity **3/3** (`seq 4996, 5000, 5005`, `2026-12-22`). | Render Free (0.1 vCPU) sleeps after ~15 min idle, pausing the simulator until woken. In-memory cache does not detect manual row edits inside the current cycle. |
+| M2 | Live feed and scoreboard (match array, 3s T20 simulator, auto-resume, cycles, pure `computeScoreboard` + O(1) cache) | **done** | `server/tests/phase2.contract.test.ts` (`6/6`), `server/tests/unit/simulator.test.ts` (`7/7`, incl. 5-min auto-resume), `server/tests/unit/scoreboard.test.ts` (`8/8`, incl. full 2-innings parity); live `GET /api/matches` top-level array, restart resume (`4895 -> 4896`, `gaps: []`), and exact-`lastSeq` parity **3/3** (`seq 4996, 5000, 5005`, `2026-12-22`). | Render Free (0.1 vCPU) sleeps after ~15 min idle, pausing the simulator until woken. In-memory cache does not detect manual row edits inside the current cycle. |
 | M3 | Realtime (WS hub, buffer-then-flush replay, compact frames, reconnect) | **done** | `server/tests/phase3.ws.test.ts` (`4/4`); live `scripts/reconnect-test.ts` (`2026-12-22`, hard drop + 10s offline): **PASS** (`8892..8896`, 5 missed balls); 3 live 50-client × 30s load runs after CPU fixes (`2026-12-22`): `p50 8ms / p95 327ms / max 678ms`, `p50 8ms / p95 343ms / max 751ms`, `p50 3ms / p95 17ms / max 21ms` (`0` missed, `0` dupes). | On Render Free (0.1 vCPU), shared CPU and network jitter still cause tail latency spikes up to about **900 ms** across runs. |
 | M4 | Predictions (lock on ball 1, unique constraint, 10/3/0, leaderboard) | **done** | `server/tests/unit/predictions.test.ts` (`3/3`), `server/tests/phase4.contract.test.ts` (`6/6`, incl. 5-parallel race test); live contract burst (`2026-12-22`): `201` + `409 DUPLICATE_PREDICTION` + `/predictions/mine 200` + `/leaderboard 200`; predictions manually verified live (`2026-12-23`). | Scoring runs fire-and-forget after commit; a transient DB error inside the async callback is logged without automatic retry. |
 | M5 | Chat and moderation (two-bucket 5 allowed / 20 blocked per 10s, XSS escape, local + isolated LLM moderation) | **done** | `server/tests/unit/rateLimit.test.ts` (`4/4`), `server/tests/unit/moderation.test.ts` (`8/8`, incl. personal harassment + banter checks & decision logs), `server/tests/phase5.contract.test.ts` (`7/7`); live contract burst (`2026-12-22`): `422` + `[201, 201, 201, 201, 201, 429]`; live manual check (`2026-12-23`): chat worked, Render log showed normal message `"allowed by llm"`, and an abusive message was rejected. | `blockedLimiter` (20 / 10s) is in-memory only; only `allowedLimiter` switches to Redis when `REDIS_URL` is set. Still falls back open to local rules if the moderation LLM is unavailable or paused. |
@@ -81,21 +118,27 @@ Numbering matches the problem spec (`M1` auth, `M2` live feed and scoreboard, `M
 | G2 | 3-highlight grounded innings summary (ordinal over wording, auto-generated, cached, persistent "Last completed innings" box) | **done** | `server/tests/unit/summary.test.ts` (`6/6`), `server/tests/unit/panelFreshness.test.ts` (`7/7`), `server/tests/phase7.contract.test.ts` (`3/3`); live single-call check on `92d8eb9` (`2026-12-22`): `200`, `source: "llm"`, `"The best over was the 7th over, yielding 23 runs"`; live manual check (`2026-12-23`): innings 1 and 2 summaries appear with correct cycle, innings, and 3 highlights, and **"Last completed innings"** updates and stays after reload. | Still subject to Groq free-tier limits (10 req/min, 100 req/day); falls back to grounded template highlights on `429`, timeout, or ungrounded numbers. The `2026-12-23` manual summary check did not confirm whether the LLM or template wrote those specific highlights. |
 | Bonus | PWA manifest, service worker, offline scorecard cache, wicket alerts | **partial** | `client/public/manifest.webmanifest`, `client/public/sw.js`, `client/src/components/WicketNotifyToggle.tsx`; **live manual check (`2026-12-23`): the last scoreboard stays visible offline.** | **Wicket notifications and app install are NOT verified.** |
 
-## AI Usage Log
-
-| Tool | What It Was Used For | What Was Changed / Verified by Hand |
-|------|----------------------|--------------------------------------|
-| Antigravity AI coding assistant (Gemini) | Planning phases, writing server/client TypeScript, SQL schema, unit/contract tests, loadtest/reconnect scripts, and docs (`ARCHITECTURE.md`, `API.md`, `DECISIONS.md`, `LEARN.md`, `WALKTHROUGH.md`) | Fixed Docker Postgres host port clash (`5432 -> 5433`), fixed contract test import paths & Express v5 `req.params.id` typing, fixed `phase4` test assertion and `redis.test.ts` mock arg index, cleared Ask input only on success (`636288b`), fixed innings-break `0/0` commentary / summary refresh / stale scoreboard (`2792b42`, `09949eb`), split allowed/blocked chat rate limits (`6e88d16`), added 4-cycle retention (`1356848`), hardened commentary event/player/number-word checks (`df4a1f3`), added Groq `reasoning_effort: "low"` + budget-aware gating & `commentarySource` (`47398e0`, `676dd70`), added metrics / compact WS frames / incremental scoreboard (`182de6c`, `2bc5cc3`, `979846c`), changed `GET /api/matches` to array (`e012283`), added ordinal over wording (`92d8eb9`), deployed 20m TTL fix (`7079cee`), isolated moderation model + auto-summary cache (`29d50f3`, `84bb207`), added persistent "Last completed innings" box (`9caefaa`), ran live Render checks (`2026-12-22`, manual checks `2026-12-23`) |
-| Groq API (`openai/gpt-oss-20b`) | Live runtime LLM provider for commentary (notable balls), Ask-the-Match, chat moderation, and innings summary | Probed token/reasoning behavior (raised `maxTokens` 400–600 and set `reasoning_effort: "low"`), verified live `summary` `source: "llm"` and `ask` phrasing on Render, tested non-blocklisted abuse moderation (`201`, see M5), observed free-tier rate limits (10 req/min, 100 req/day) |
+---
 
 ## AI Budget & Hybrid Commentary
 
 Because the Groq free plan for `openai/gpt-oss-20b` allows only **10 requests/minute** and **100 requests/day**, commentary is intentionally **hybrid** (`commentarySource`: `"llm"` or `"template"`, labelled `AI` or `Template` in the UI):
 
 - **Daily quota tracking:** `OpenAiCompatClient` reads `x-ratelimit-remaining-requests` (remaining daily calls), `x-ratelimit-remaining-tokens`, and `429 retry-after` headers on every response and stores them in memory with a **20-minute TTL** (`7079cee`).
-- **Priority order:** Ask-the-Match, chat moderation, and innings summary always have first call on the budget.
+- **Priority order:** Ask-the-Match, chat moderation (on its own `LLM_MODERATION_MODEL` client), and innings summary always have first call on the budget.
 - **Commentary gating:** Commentary calls the LLM only when remaining daily requests are **> 60** (leaving a 60-request reserve), the ball is **notable** (wicket, six, four, or 6th legal ball of an over), **and** at most **1 commentary call per 15 seconds**. Otherwise it immediately uses the deterministic template without calling the provider.
 - **429 circuit pause:** On HTTP `429`, all LLM calls pause until `retry-after` (minimum 60 seconds) and use deterministic fallbacks (template commentary, keyword intent matcher, local moderation) with no wasted failing requests. State changes log once: `llm budget: paused until ...`, `llm budget: commentary paused, remaining N <= 60`, `llm budget: commentary resumed`, and `llm budget: resumed`.
+
+---
+
+## AI Usage Log
+
+| Tool | What It Was Used For | What Was Changed / Verified by Hand |
+|------|----------------------|--------------------------------------|
+| Antigravity AI coding assistant (Gemini) | Planning phases, writing server/client TypeScript, SQL schema, unit/contract tests, loadtest/reconnect scripts, and docs (`ARCHITECTURE.md`, `API.md`, `DECISIONS.md`, `LEARN.md`, `WALKTHROUGH.md`) | Fixed Docker Postgres host port clash (`5432 -> 5433`), fixed contract test import paths & Express v5 `req.params.id` typing, fixed `phase4` test assertion and `redis.test.ts` mock arg index, cleared Ask input only on success (`636288b`), fixed innings-break `0/0` commentary / summary refresh / stale scoreboard (`2792b42`, `09949eb`), split allowed/blocked chat rate limits (`6e88d16`), added 4-cycle retention (`1356848`), hardened commentary event/player/number-word checks (`df4a1f3`), added Groq `reasoning_effort: "low"` + budget-aware gating & `commentarySource` (`47398e0`, `676dd70`), added metrics / compact WS frames / incremental scoreboard (`182de6c`, `2bc5cc3`, `979846c`), changed `GET /api/matches` to array (`e012283`), added ordinal over wording (`92d8eb9`), deployed 20m TTL fix (`7079cee`), isolated moderation model + auto-summary cache (`29d50f3`, `84bb207`), added persistent "Last completed innings" box (`9caefaa`), added 5-minute simulator auto-resume, ran live Render checks (`2026-12-22`, manual checks `2026-12-23`) |
+| Groq API (`openai/gpt-oss-20b` & `qwen/qwen3.8-27b`) | Live runtime LLM provider for commentary (notable balls), Ask-the-Match, innings summary, and isolated chat moderation | Probed token/reasoning behavior (raised `maxTokens` 400–600 and set `reasoning_effort: "low"`), probed `qwen/qwen3.8-27b` JSON moderation (`remReq: 99`), verified live `summary` `source: "llm"` and `ask` phrasing on Render, observed free-tier rate limits (10 req/min, 100 req/day) |
+
+---
 
 ## Known Limitations
 
@@ -103,12 +146,16 @@ Because the Groq free plan for `openai/gpt-oss-20b` allows only **10 requests/mi
 - **Live moderation verified manually (`2026-12-23`):** Live logs showed a normal message `"allowed by llm"` and an abusive message was rejected. `blockedLimiter` (20 / 10s) remains in-memory only, and moderation still falls back open to local rules if the moderation LLM is unavailable or paused.
 - **Render Free host (0.1 vCPU):** Sleeps after ~15 minutes of inactivity (~30–60s cold start; simulator pauses while asleep and resumes cleanly from `MAX(seq)` on wake). Tail latency on 50-client live WebSocket fan-out can spike up to about **900 ms** on shared CPU and network jitter (earlier unoptimized run hit `1155 ms`; 3 post-optimization runs hit `678 ms`, `751 ms`, `21 ms`).
 - **Not verified:** loading, empty and error states, screen reader, wicket notifications, app install, and Redis with 2 instances.
-- **Three backend files exceed 320 lines:** `server/src/ai/ask.ts` (427 lines), `server/src/realtime/wsHub.ts` (370 lines), and `server/src/matches/simulator.ts` (450 lines).
+- **Three backend files exceed 320 lines:** `server/src/ai/ask.ts` (427 lines), `server/src/realtime/wsHub.ts` (370 lines), and `server/src/matches/simulator.ts` (476 lines).
+
+---
 
 ## Documentation
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System architecture, data model, and scaling trade-offs
-- [`docs/API.md`](docs/API.md) — Exact REST & WebSocket contract
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — Decisions made on spec ambiguities
-- [`docs/LEARN.md`](docs/LEARN.md) — Plain-English guide to every file
-- [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) — Answers to the 3 walkthrough questions
+| Doc | Contents |
+|-----|----------|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System diagram, invariants, data model, trade-offs, and 100k-fan bottlenecks |
+| [`docs/API.md`](docs/API.md) | Exact REST & WebSocket contract with sample JSON shapes |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | 20 documented decisions on spec ambiguities & trade-offs |
+| [`docs/LEARN.md`](docs/LEARN.md) | Plain-English guide to every file |
+| [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) | Honest answers to the 3 core walkthrough questions |

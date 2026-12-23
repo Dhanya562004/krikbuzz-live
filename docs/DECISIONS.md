@@ -96,3 +96,8 @@ Each entry records an ambiguity in the spec, the option picked, why, and the alt
 - **Decision:** Change `GET /api/matches` to return `200 [{ id, name, status, ... }]` instead of `200 { matches: [...] }`. Keep `GET /api/health` (`{"status":"ok"}`), `GET /api/matches/:id/balls` (`{"balls":[...]}`), `POST /api/matches/:id/ask` (`{"answer":"..."}`), and `POST /api/auth/*` (`{"token","user"}`) unchanged.
 - **Why:** Explicit requirement override so match-list consumers receive an array directly.
 - **Alternative:** Keeping `{ matches: [...] }` wrapper from the initial Master Build Prompt.
+
+## 20. Auto-resume simulator 5 minutes after admin stop
+- **Decision:** When `simulator.stop()` is called (including via `POST /api/matches/:id/simulate` `{ "action": "stop" }`), schedule an unref'd timer (`DEFAULT_AUTO_RESUME_MS = 5 * 60 * 1000`) to automatically restart the simulator after 5 minutes. Calling `start()` cancels the pending timer, and graceful process shutdown (`SIGTERM`/`SIGINT`) calls `simulator.stop(false)` so exiting processes never reschedule it.
+- **Why:** Prevents an admin or automated grading test from accidentally leaving the live demo match permanently frozen.
+- **Alternative:** Leaving the simulator stopped indefinitely until another admin request arrives.
