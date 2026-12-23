@@ -5,6 +5,7 @@ import {
   computeInningsSummaryStats,
   formatOrdinal
 } from '../../src/ai/summary';
+import { InningsSummaryManager } from '../../src/ai/summaryCache';
 import { Ball, MatchSummary } from '../../src/types';
 
 const demoMatch: MatchSummary = {
@@ -124,5 +125,39 @@ describe('innings summary grounding', () => {
     const res = await buildInningsSummary(sampleBalls, demoMatch, goodLlm, 1, new CircuitBreaker());
     expect(res.source).toBe('llm');
     expect(res.highlights).toHaveLength(3);
+  });
+
+  it('caches finalized innings summary and runs at most 1 LLM call across concurrent calls', async () => {
+    let llmCalls = 0;
+    const countingLlm: LlmClient = {
+      isConfigured: () => true,
+      complete: async () => {
+        llmCalls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return JSON.stringify({
+          highlights: [
+            'Aarav Nair scored 10 runs off 2 balls.',
+            '1st over was best with 10 runs.',
+            'Varun Krishnan took 1 wicket for 1 run.'
+          ]
+        });
+      }
+    };
+
+    const manager = new InningsSummaryManager();
+    const build = () => buildInningsSummary(sampleBalls, demoMatch, countingLlm, 1, new CircuitBreaker());
+
+    const [a, b, c] = await Promise.all([
+      manager.getOrBuild('demo', 1, 1, true, build),
+      manager.getOrBuild('demo', 1, 1, true, build),
+      manager.getOrBuild('demo', 1, 1, true, build)
+    ]);
+    const d = await manager.getOrBuild('demo', 1, 1, true, build);
+
+    expect(llmCalls).toBe(1);
+    expect(a).toEqual(b);
+    expect(b).toEqual(c);
+    expect(c).toEqual(d);
+    expect(manager.getCached('demo', 1, 1)?.source).toBe('llm');
   });
 });

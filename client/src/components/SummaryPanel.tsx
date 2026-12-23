@@ -21,14 +21,16 @@ function parseOversToLegalBalls(overs?: string): number {
 }
 
 /**
- * Changes only when cycle, innings, or completed overs advance (not on every ball).
+ * Changes when cycle, innings, completed overs, or match status advance
+ * (so mid-over innings-end all-out or chase triggers a fresh summary too).
  */
 export function getSummaryRefreshKey(
   cycle?: number,
   innings?: 1 | 2,
-  completedOvers?: number
+  completedOvers?: number,
+  matchStatus?: string
 ): string {
-  return `${cycle ?? 1}:${innings ?? 0}:${completedOvers ?? 0}`;
+  return `${cycle ?? 1}:${innings ?? 0}:${completedOvers ?? 0}:${matchStatus ?? ''}`;
 }
 
 /**
@@ -56,15 +58,24 @@ interface Props {
   cycle?: number;
   innings?: 1 | 2;
   completedOvers?: number;
+  matchStatus?: string;
+  liveSummary?: SummaryResponse | null;
 }
 
-export function SummaryPanel({ matchId, cycle, innings, completedOvers }: Props) {
+export function SummaryPanel({
+  matchId,
+  cycle,
+  innings,
+  completedOvers,
+  matchStatus,
+  liveSummary
+}: Props) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latestReqRef = useRef(0);
 
-  const refreshKey = getSummaryRefreshKey(cycle, innings, completedOvers);
+  const refreshKey = getSummaryRefreshKey(cycle, innings, completedOvers, matchStatus);
 
   const load = useCallback(async () => {
     const reqId = latestReqRef.current + 1;
@@ -94,6 +105,12 @@ export function SummaryPanel({ matchId, cycle, innings, completedOvers }: Props)
     if (cycle === undefined) return;
     setSummary((prev) => (prev && prev.cycle < cycle ? null : prev));
   }, [cycle]);
+
+  // Accept pushed innings-end summary over WebSocket immediately.
+  useEffect(() => {
+    if (!liveSummary || liveSummary.matchId !== matchId) return;
+    setSummary((prev) => (shouldAcceptSummary(prev, liveSummary) ? liveSummary : prev));
+  }, [liveSummary, matchId]);
 
   useEffect(() => {
     void load();

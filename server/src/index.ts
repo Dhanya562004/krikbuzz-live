@@ -1,6 +1,7 @@
 import http from 'http';
 import { CommentaryQueue, wireCommentaryQueue } from './ai/commentary';
 import { OpenAiCompatClient } from './ai/llmClient';
+import { InningsSummaryManager, wireInningsSummary } from './ai/summaryCache';
 import { createApp } from './app';
 import { seedAdminUser } from './auth/seed';
 import { loadConfig } from './config';
@@ -31,10 +32,27 @@ async function main(): Promise<void> {
     simulatorLock
   );
   const llm = new OpenAiCompatClient(config);
+  const moderationModelName = config.llmModerationModel || config.llmModel;
+  // Separate client instance gives moderation its own daily quota and 429 pause state.
+  const moderationLlm = new OpenAiCompatClient({
+    llmBaseUrl: config.llmBaseUrl,
+    llmApiKey: config.llmApiKey,
+    llmModel: moderationModelName
+  });
+  const summaryManager = new InningsSummaryManager();
   console.log(
-    `[ai] llm enabled: ${llm.isConfigured() ? 'yes' : 'no'}, model: ${config.llmModel || 'none'}`
+    `[ai] llm enabled: ${llm.isConfigured() ? 'yes' : 'no'}, model: ${config.llmModel || 'none'}, moderationModel: ${moderationLlm.isConfigured() ? moderationModelName : 'none'}`
   );
-  const app = createApp({ pool, config, simulator, broadcaster, llm, chatRateLimiter });
+  const app = createApp({
+    pool,
+    config,
+    simulator,
+    broadcaster,
+    llm,
+    moderationLlm,
+    summaryManager,
+    chatRateLimiter
+  });
   const server = http.createServer(app);
   const wsHub = new MatchWsHub(server, pool, broadcaster);
   const commentaryQueue = new CommentaryQueue(pool, broadcaster, llm, {
@@ -46,6 +64,14 @@ async function main(): Promise<void> {
   wireSimulatorToBroadcaster(simulator, broadcaster);
   wirePredictionScoring(simulator, pool, broadcaster);
   wireCommentaryQueue(simulator, commentaryQueue);
+  wireInningsSummary(
+    simulator,
+    pool,
+    broadcaster,
+    llm,
+    summaryManager,
+    (matchId) => wsHub.getClientCount(matchId)
+  );
 
   let stopRetention: () => void = () => {};
   let stopMetrics: () => void = () => {};

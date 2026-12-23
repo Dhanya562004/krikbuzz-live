@@ -49,15 +49,19 @@ function makeScoreboard(overrides: Partial<Scoreboard> = {}): Scoreboard {
 
 describe('SummaryPanel freshness & stale-response guards', () => {
   it('changes refresh key on completed over, innings change, and cycle change — not every ball', () => {
-    const ball1 = getSummaryRefreshKey(10, 1, Math.floor(1 / 6)); // 0.1
-    const ball5 = getSummaryRefreshKey(10, 1, Math.floor(5 / 6)); // 0.5
-    const over1 = getSummaryRefreshKey(10, 1, Math.floor(6 / 6)); // 1.0
-    const inn2 = getSummaryRefreshKey(10, 2, 0);
-    const cycle11 = getSummaryRefreshKey(11, 1, 0);
+    const ball1 = getSummaryRefreshKey(10, 1, Math.floor(1 / 6), 'live'); // 0.1
+    const ball5 = getSummaryRefreshKey(10, 1, Math.floor(5 / 6), 'live'); // 0.5
+    const over1 = getSummaryRefreshKey(10, 1, Math.floor(6 / 6), 'live'); // 1.0
+    const midOverBreak = getSummaryRefreshKey(10, 1, Math.floor(6 / 6), 'innings_break');
+    const midOverComplete = getSummaryRefreshKey(10, 2, 0, 'completed');
+    const inn2 = getSummaryRefreshKey(10, 2, 0, 'live');
+    const cycle11 = getSummaryRefreshKey(11, 1, 0, 'live');
 
     expect(ball1).toBe(ball5);
     expect(over1).not.toBe(ball5);
+    expect(midOverBreak).not.toBe(over1);
     expect(inn2).not.toBe(over1);
+    expect(midOverComplete).not.toBe(inn2);
     expect(cycle11).not.toBe(inn2);
   });
 

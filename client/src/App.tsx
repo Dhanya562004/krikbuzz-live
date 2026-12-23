@@ -9,7 +9,7 @@ import { ConnectionBadge, ReconnectBanner } from './components/ConnectionBadge';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { PredictionsPanel } from './components/PredictionsPanel';
 import { ScoreboardCard } from './components/ScoreboardCard';
-import { SummaryPanel } from './components/SummaryPanel';
+import { SummaryPanel, SummaryResponse } from './components/SummaryPanel';
 import { WicketNotifyToggle } from './components/WicketNotifyToggle';
 import { useMatchSocket } from './hooks/useMatchSocket';
 import { ChatMessage, LeaderboardEntry, MatchSummary } from './types';
@@ -26,6 +26,7 @@ function MatchCentre({
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [leaderboardTick, setLeaderboardTick] = useState(0);
   const [incomingChat, setIncomingChat] = useState<ChatMessage | null>(null);
+  const [liveSummary, setLiveSummary] = useState<SummaryResponse | null>(null);
 
   const handleCustomMessage = useCallback((msg: Record<string, unknown>) => {
     if (msg.type === 'leaderboard' && Array.isArray(msg.leaderboard)) {
@@ -35,6 +36,10 @@ function MatchCentre({
     }
     if (msg.type === 'chat' && typeof msg.id === 'string') {
       setIncomingChat(msg as unknown as ChatMessage);
+      return;
+    }
+    if (msg.type === 'summary' && msg.summary && typeof msg.summary === 'object') {
+      setLiveSummary(msg.summary as SummaryResponse);
     }
   }, []);
 
@@ -100,6 +105,8 @@ function MatchCentre({
         cycle={scoreboard?.cycle}
         innings={summaryInnings}
         completedOvers={completedOvers}
+        matchStatus={scoreboard?.status}
+        liveSummary={liveSummary}
       />
 
       <ChatPanel

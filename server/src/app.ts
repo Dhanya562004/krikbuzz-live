@@ -6,6 +6,7 @@ import path from 'path';
 import { Pool } from 'pg';
 import { LlmClient, OpenAiCompatClient } from './ai/llmClient';
 import { createAiRouter } from './ai/routes';
+import { InningsSummaryManager } from './ai/summaryCache';
 import { createAuthRouter } from './auth/routes';
 import { ChatRateLimiter, createChatRouter } from './chat/routes';
 import { AppConfig } from './config';
@@ -21,6 +22,8 @@ export interface AppDeps {
   simulator?: MatchSimulator;
   broadcaster?: Broadcaster;
   llm?: LlmClient;
+  moderationLlm?: LlmClient;
+  summaryManager?: InningsSummaryManager;
   chatRateLimiter?: ChatRateLimiter;
 }
 
@@ -30,6 +33,8 @@ export function createApp({
   simulator,
   broadcaster,
   llm,
+  moderationLlm,
+  summaryManager,
   chatRateLimiter
 }: AppDeps): Express {
   const app = express();
@@ -80,11 +85,11 @@ export function createApp({
       pool,
       config,
       broadcaster: activeBroadcaster,
-      llm: activeLlm,
+      llm: moderationLlm ?? activeLlm,
       rateLimiter: chatRateLimiter
     })
   );
-  app.use('/api/matches', createAiRouter(pool, activeLlm));
+  app.use('/api/matches', createAiRouter(pool, activeLlm, summaryManager));
 
   // Unknown API routes return JSON 404
   app.use('/api', notFoundHandler);
