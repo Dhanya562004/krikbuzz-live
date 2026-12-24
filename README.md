@@ -36,8 +36,8 @@
 
 | Role | Email | Password |
 |------|-------|----------|
-| Admin (demo-only) | `admin@example.com` | `Provided separately for evaluation` |
-| Fan (demo-only) | `prathap123@gmail.com` | `Provided separately for evaluation` |
+| Admin (demo-only) | `admin@example.com` | `Orbit#72Mango!River9` |
+| Fan (demo-only) | `demofan@example.com` | `demofan@2026#Play92` |
 
   *(If an admin stops the simulator via `POST /api/matches/demo/simulate`, it automatically restarts after **5 minutes** so the demo match never stays stuck.)*
 
