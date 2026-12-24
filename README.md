@@ -150,7 +150,7 @@ Because the Groq free plan for `openai/gpt-oss-20b` allows only **10 requests/mi
 - **Live moderation verified manually (`2026-12-23`):** Live logs showed a normal message `"allowed by llm"` and an abusive message was rejected. `blockedLimiter` (20 / 10s) remains in-memory only, and moderation still falls back open to local rules if the moderation LLM is unavailable or paused.
 - **Live latency & Render Free host (0.1 vCPU):** Sleeps after ~15 minutes of inactivity (~30–60s cold start; simulator pauses while asleep and resumes cleanly from `MAX(seq)` on wake). In 3 live 50-client × 30s load runs on `2026-12-24`, delivery was gapless (`0` missed, `0` duplicates, `p50` `6–11ms`), but max fan-out spread was **`2538ms` (fail)**, **`6987ms` (fail)**, and **`830ms` (pass)** — two earlier attempts at run 3 failed with `fetch failed` errors. Earlier `2026-12-22` post-optimization runs hit `678ms`, `751ms`, and `21ms` (an unoptimized run hit `1155ms`). The 1s target is **not met consistently**, and the cause of the spikes is **not proven**.
 - **Not verified:** loading, empty and error states, screen reader, wicket notifications, app install, and Redis with 2 instances.
-- **Three backend files exceed 320 lines:** `server/src/ai/ask.ts` (427 lines), `server/src/realtime/wsHub.ts` (370 lines), and `server/src/matches/simulator.ts` (476 lines).
+- **Four backend files exceed 320 lines:** `server/src/matches/simulator.ts` (476 lines), `server/src/ai/ask.ts` (427 lines), `server/src/matches/scoreboard.ts` (371 lines), and `server/src/realtime/wsHub.ts` (370 lines).
 
 ---
 
