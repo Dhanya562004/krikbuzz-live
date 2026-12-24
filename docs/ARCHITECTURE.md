@@ -10,6 +10,7 @@ flowchart LR
   Express["Express HTTP API (/api/*)"]
   WsHub["WebSocket Hub (/ws)"]
   Sim["Ball Simulator (3s loop)"]
+  CommQ["CommentaryQueue (async, after ball)"]
   Broadcaster["Broadcaster (InMemory or Redis Pub/Sub)"]
   PG["PostgreSQL (plain SQL via pg)"]
   Redis["Redis (optional: REDIS_URL)"]
@@ -19,13 +20,16 @@ flowchart LR
   Browser -- "WS /ws?matchId&since" --> WsHub
   Sim -- "1. INSERT ball (FOR UPDATE seq)" --> PG
   Sim -- "2. publish ball / over_start / scoreboard" --> Broadcaster
+  Sim -. "onBall enqueue" .-> CommQ
   Broadcaster -- "fan-out" --> WsHub
   Express -- "SQL reads/writes" --> PG
   Express -- "chat / leaderboard events" --> Broadcaster
   Broadcaster -. "when REDIS_URL set" .-> Redis
   Sim -. "leader lock when REDIS_URL set" .-> Redis
   Express -- "moderation / ask / summary" --> LLM
-  Sim -- "async commentary queue (after broadcast)" --> LLM
+  CommQ -- "3. LLM (notable + budget) or template" --> LLM
+  CommQ -- "4. UPDATE balls.commentary" --> PG
+  CommQ -- "5. publish commentary" --> Broadcaster
 ```
 
 ## Key Invariants
@@ -54,7 +58,7 @@ flowchart LR
 
 ## File-Size Note
 
-Most source files are well under 300 lines. Three files exceed 320 lines due to inline SQL/intent cases, chunked WS replay/caching/compact framing, and incremental simulator state caching: `server/src/matches/simulator.ts` (450 lines), `server/src/ai/ask.ts` (427 lines), and `server/src/realtime/wsHub.ts` (370 lines).
+Most source files are well under 300 lines. Six backend files exceed 300 lines: `server/src/matches/simulator.ts` (476 lines), `server/src/ai/ask.ts` (427 lines), `server/src/matches/scoreboard.ts` (371 lines), `server/src/realtime/wsHub.ts` (370 lines), `server/src/ai/llmClient.ts` (309 lines), and `server/src/ai/commentaryCheck.ts` (302 lines).
 
 ## Data Model (PostgreSQL — `db/schema.sql`)
 
@@ -83,15 +87,15 @@ All tables are created idempotently (`CREATE TABLE IF NOT EXISTS`) on server boo
 
 Numbering matches the problem spec (`M1` auth, `M2` live feed and scoreboard, `M3` realtime, `M4` predictions, `M5` chat and moderation, `M6` AI, `M7` product quality).
 
-- **Done (verified locally + live):** M1 (auth signup/login/roles, `simulate` `401`/`403`, and live admin `POST /simulate 200` verified `2026-12-23`), M2 (live feed, match array, restart resume, scoreboard parity **3/3**), M4 (predictions + duplicate `409` + leaderboard; manually verified `2026-12-23`), M5 (two-bucket chat `422` + `5×201` + `429`; live manual check `2026-12-23`: normal message `"allowed by llm"`, abusive message rejected), G2 (innings 1 and 2 summaries show correct cycle, innings, and 3 highlights; persistent "Last completed innings" box updates and stays after reload — verified `2026-12-23`; **21 files / 130 tests**; earlier single-call check on `2026-12-22` showed `source: "llm"`, while the `2026-12-23` manual check did not record LLM vs template source).
+- **Done (verified locally + live):** M1 (auth signup/login/roles, `simulate` `401`/`403`, and live admin `POST /simulate 200` verified `2026-12-23`), M2 (live feed, match array, restart resume, scoreboard parity **3/3**), M4 (predictions + duplicate `409` + leaderboard; manually verified `2026-12-23`), M5 (two-bucket chat `422` + `5×201` + `429`; live manual check `2026-12-23`: normal message `"allowed by llm"`, abusive message rejected), G2 (innings 1 and 2 summaries show correct cycle, innings, and 3 highlights; persistent "Last completed innings" box updates and stays after reload — verified `2026-12-23`; **21 files / 131 tests**; earlier single-call check on `2026-12-22` showed `source: "llm"`, while the `2026-12-23` manual check did not record LLM vs template source).
 - **Partial (honest gaps):** M3 (realtime WS hub and hard-drop reconnect replay pass with `0` missed and `0` duplicates, and `2026-12-22` runs hit `max` 678/751/21 ms; however, in 3 live 50-client × 30s load runs on `2026-12-24`, `max` was **`2538ms` (fail)**, **`6987ms` (fail)**, and **`830ms` (pass)** with `p50` `6–11ms` and `0` missed / `0` dupes, after two earlier run-3 attempts failed with `fetch failed` — delivery is gapless, the 1s target is **not met consistently**, and the cause of the spikes is **not proven**), M6 (Ask verified live `2026-12-23` and used LLM earlier; commentary is partial: every ball gets a grounded template line, LLM wording for notable balls is budget-limited, a `2026-12-22` 15-minute live watch found `0` of `302` LLM lines, and a `2026-12-24` 15-minute live watch after `7079cee` found **`0` llm, `300` template** [`98` notable; pre-window history had 1 `llm` line, `seq 56599`]), M7 (360px layout and keyboard navigation passed `2026-12-23`; loading, empty and error states, and screen reader are not verified), G1 (Redis mock-tested only — not tested with 2 live instances), Bonus (last scoreboard stays visible offline `2026-12-23`; wicket notifications and app install are not verified).
 - Full table and proofs live in [`README.md`](../README.md).
 
 ## What Breaks First at 100,000 Fans
 
-1. **Socket memory & file descriptors (~20k–50k):** One Node process hits RAM and `ulimit -n` limits before CPU saturates when holding tens of thousands of open TLS/WebSocket connections.
-2. **Per-socket send loop & outbound bandwidth:** Even though each ball is `JSON.stringify`-ed once, iterating over 100k sockets synchronously on one event loop causes tail latency spikes; slow mobile clients buffer in RAM unless evicted via `ws.bufferedAmount`.
+1. **Socket memory & file descriptors (~20k–50k — untested estimate for a larger server, not the Render free instance):** One Node process hits RAM and `ulimit -n` limits before CPU saturates when holding tens of thousands of open TLS/WebSocket connections.
+2. **Per-socket send loop & outbound bandwidth (including chat fan-out):** Even though each ball is `JSON.stringify`-ed once, iterating over 100k sockets synchronously on one event loop causes tail latency spikes; **every chat message must also be sent to every connected fan**, multiplying outbound frames during busy moments, and slow mobile clients buffer in RAM unless evicted via `ws.bufferedAmount`.
 3. **Postgres reconnect storms:** If 50k fans reconnect simultaneously after a blip, 50k `SELECT * FROM balls WHERE seq > since` queries hit Postgres at once (client backoff + jitter helps, but doesn't eliminate the DB spike).
-4. **What does NOT break first:** LLM rate limits, because commentary is generated **once per ball** (not once per fan) and persisted in Postgres.
+4. **LLM rate limits on interactive features:** Commentary is generated **once per ball** (not once per fan) and persisted in Postgres, so fan count does not multiply commentary calls. However, **Ask-the-Match and chat moderation call the LLM per request**, so free-tier LLM limits are hit very early with many fans; when exhausted or paused, moderation falls back to local rules (and Ask falls back to the keyword intent matcher + template answers).
 
 **Fixes at scale (not built in this hackathon repo):** horizontal Node pods behind a load balancer with live Redis Pub/Sub, slow-consumer eviction (`ws.bufferedAmount`), an in-memory/Redis ring buffer of the latest ~200 balls for replay, snapshot-plus-delta catch-up, CDN for static files, and batched broadcast frames.
